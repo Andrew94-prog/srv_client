@@ -141,6 +141,11 @@ protected:
     /* Login of authorized user, empty for unauthorized request */
     std::string auth_login;
 
+    /* Cache of cookie -> login translations, allows to skip
+     * request to database for already known cookies */
+    static std::unordered_map<std::string, std::string>
+            cookie_login_cache;
+
     void ParseTarget();
     void ParseQueryParams();
     bool PercentDecode(std::string_view in, bool plus_as_space,

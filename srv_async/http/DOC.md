@@ -220,8 +220,9 @@ the parsed target (normalized path plus raw query string with decoded
 parameters), the `Host` header value, the error code and the result of the
 authorization check. Also implements the registry of supported http methods
 (`methods_info`) used by the static factory `Create()` and by
-`MethodHasBody()`, and the authorization helpers `ExtractSessionCookie()` /
-`AuthorizeRequest()` / `IsAuthorizedRequest()`.
+`MethodHasBody()`, the authorization helpers `ExtractSessionCookie()` /
+`AuthorizeRequest()` / `IsAuthorizedRequest()` and the static cache of
+cookie to login translations used by `AuthorizeRequest()`.
 
 Nested types: `query_t` (one decoded key/value parameter),
 `query_iterator_t`, and `method_info_t` — per-method description with a
@@ -232,6 +233,16 @@ Protected data members: `method`, `target`, `version`, `host`, `path`,
 `query_map` (name to last occurrence) and `auth_login` (login of the
 authorized user, empty for unauthorized requests — resolved once by
 `AuthorizeRequest()` at the end of `ParseRequestHeader()`).
+
+Static data member: `cookie_login_cache` — `std::unordered_map` from
+session cookie to login, the cache of authorization translations. A lookup
+in the cache replaces the request to the database for every cookie already
+known to the worker. Entries appear when a new cookie is created for a
+known login (the user creation and login handlers) and when `AuthorizeRequest()`
+meets a cookie for the first time; only successful translations are cached —
+a cookie unknown to the database is requested again next time (and a
+database error is not remembered). Workers are separate processes, so each
+worker keeps its own copy of the cache.
 
 ### `http_request_msg()` — public
 
@@ -571,15 +582,18 @@ Return value: the session cookie value or "" if it is not present.
 ### `void AuthorizeRequest()` — protected
 
 Parameters:
-- none (operates on the "Cookie" header and the database)
+- none (operates on the "Cookie" header, the cookie cache and the database)
 
 Description:
 Resolves the authorization of the request: extracts the session cookie
-from the "Cookie" header with `ExtractSessionCookie()` and looks the login
-up in the database via `srv_db_login_by_cookie()` (libdb), storing the
-result in `auth_login` — empty for an unauthorized request (no cookie
-header, unknown cookie or database error). Called once at the end of
-`ParseRequestHeader()`, so every successfully parsed request is
+from the "Cookie" header with `ExtractSessionCookie()`. The cookie is
+first looked up in the static `cookie_login_cache` — a hit gives the login
+without touching the database. On a miss the login is requested via
+`srv_db_login_by_cookie()` (libdb) and a successful translation is added
+to the cache, so the requests that follow are served from it. An empty
+result (unknown cookie or database error) is not cached and leaves
+`auth_login` empty — the request is unauthorized. Called once at the end
+of `ParseRequestHeader()`, so every successfully parsed request is
 authorized before serving starts and the method classes only read the
 result.
 
@@ -778,11 +792,13 @@ Handler of "/api/user/create": the body is parsed by `ParseLoginPassword()`
 — a broken json yields an empty login/password pair, which
 `srv_db_create_user()` (libdb) rejects with -EINVAL → 400 "invalid login or
 password". A taken login yields 409 "Conflict", database errors 500. On
-success `srv_db_create_cookie()` generates the session cookie, then the
-personal directory "/storage/<login>/" is created with `create_dir()`
-(libfs) — failure yields 500. The response is 201 "Created" with a
-"Set-Cookie" header (the new user is immediately authorized) and a json
-body `{"status": "created", "login": ...}` installed with `SetBodyRaw()`.
+success `srv_db_create_cookie()` generates the session cookie and its
+translation for the known login is added to `cookie_login_cache` (no
+database request needed for it), then the personal directory
+"/storage/<login>/" is created with `create_dir()` (libfs) — failure yields
+500. The response is 201 "Created" with a "Set-Cookie" header (the new
+user is immediately authorized) and a json body
+`{"status": "created", "login": ...}` installed with `SetBodyRaw()`.
 
 Return value: ready response (201, 400, 409 or 500).
 
@@ -798,7 +814,9 @@ unknown login, wrong password or a broken json body (which yields an empty
 login/password pair) — returns 403 "Forbidden" without details, so
 responses do not reveal which logins exist. On success
 `srv_db_create_cookie()` generates a new session cookie (old cookies stay
-valid), the response is 200 with a "Set-Cookie" header and a json body
+valid) and its translation for the known login is added to
+`cookie_login_cache`, so the requests following the login are served from
+the cache. The response is 200 with a "Set-Cookie" header and a json body
 `{"status": "authorized", "login": ...}`.
 
 Return value: ready response (200 or 403).

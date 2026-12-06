@@ -326,6 +326,11 @@ response_ptr_t http_request_msg::ServeMethodRequest()
             HTTP_STATUS_INTERNAL_SERVER_ERROR, "Internal server error");
 }
 
+/* Cache of cookie -> login translations of all cookies met
+ * by this worker process */
+std::unordered_map<std::string, std::string>
+http_request_msg::cookie_login_cache;
+
 /* Extract value of session cookie from value of Cookie header
  * field: sequence of "name=value" pairs separated by ';' */
 std::string http_request_msg::ExtractSessionCookie(std::string_view cookie_hdr)
@@ -351,13 +356,26 @@ std::string http_request_msg::ExtractSessionCookie(std::string_view cookie_hdr)
 
 void http_request_msg::AuthorizeRequest()
 {
-    if (HasHeader("Cookie")) {
-        std::string cookie = ExtractSessionCookie(
-                AsString(GetHeaderValue("Cookie")));
+    if (!HasHeader("Cookie"))
+        return;
 
-        if (!cookie.empty())
-            auth_login = srv_db_login_by_cookie(cookie);
+    std::string cookie = ExtractSessionCookie(
+            AsString(GetHeaderValue("Cookie")));
+
+    if (cookie.empty())
+        return;
+
+    /* Login for cookie met earlier is taken from cache, login for
+     * new cookie is requested from database and added to cache */
+    auto cached = cookie_login_cache.find(cookie);
+    if (cached != cookie_login_cache.end()) {
+        auth_login = cached->second;
+        return;
     }
+
+    auth_login = srv_db_login_by_cookie(cookie);
+    if (!auth_login.empty())
+        cookie_login_cache[cookie] = auth_login;
 }
 
 bool http_request_msg::IsAuthorizedRequest()

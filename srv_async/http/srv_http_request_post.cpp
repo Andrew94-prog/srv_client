@@ -61,6 +61,9 @@ response_ptr_t http_request_post_msg::ServeUserCreateRequest()
                 HTTP_STATUS_INTERNAL_SERVER_ERROR,
                 R"({"error": "database error"})");
 
+    /* Cookie is created for known login, add translation to cache */
+    cookie_login_cache[cookie] = login;
+
     /* Directory of new user for personal files */
     if (create_dir(std::string(BASE_DIR) + "/storage/" + login)) {
         LOG(LOG_ERROR, "could not create directory for user %s\n",
@@ -96,6 +99,9 @@ response_ptr_t http_request_post_msg::ServeUserLoginRequest()
         return make_http_response(*this,
                 HTTP_STATUS_INTERNAL_SERVER_ERROR,
                 R"({"error": "database error"})");
+
+    /* Cookie is created for known login, add translation to cache */
+    cookie_login_cache[cookie] = login;
 
     response_ptr_t resp = make_http_response(*this, HTTP_STATUS_OK);
 
