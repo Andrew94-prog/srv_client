@@ -1,22 +1,113 @@
-/* POST requests: storing of received body in file with path
- * of request target. Also base class for PUT requests, which
- * use the same routing and differ in response status codes */
+/* POST requests: handling of /api/user/ requests (creation of
+ * new users and login as existing ones) and storing of received
+ * body in file with path of request target. Also base class for
+ * PUT requests, which use the same routing and differ in
+ * response status codes */
 
+#include <cerrno>
 #include <string>
+
+#include <nlohmann/json.hpp>
 
 #include "srv_config.h"
 #include "srv_defs.h"
 #include "srv_http_msg.h"
+#include "srv_http_msg_internal.h"
+#include "libdb/srv_db.h"
 #include "libfs/srv_fs.h"
+
+using json = nlohmann::json;
+
+/* Parse json object with login and password from request body.
+ * Returns false if body is not valid json with both fields */
+std::pair<std::string, std::string>
+http_request_post_msg::ParseLoginPassword(const std::string &body)
+{
+    json data = json::parse(body, nullptr, false);
+
+    if (data.is_discarded() || !data.is_object() ||
+            !data.contains("login") || !data.contains("password") ||
+            !data["login"].is_string() || !data["password"].is_string())
+        return {};
+    else
+        return {data["login"], data["password"]};
+}
+
+/* Value of Set-Cookie header for authorization session */
+std::string http_request_post_msg::MakeCookieHeader(const std::string &cookie)
+{
+    return SESSION_COOKIE_NAME + "=" + cookie + "; Path=/; HttpOnly";
+}
+
+response_ptr_t http_request_post_msg::ServeUserCreateRequest()
+{
+    auto [login, password] = ParseLoginPassword(GetBody());
+
+    int ret = srv_db_create_user(login, password);
+    if (ret == -EINVAL)
+        return make_http_response(*this, HTTP_STATUS_BAD_REQUEST,
+                R"({"error": "invalid login or password"})");
+    if (ret == -EEXIST)
+        return make_http_response(*this, HTTP_STATUS_CONFLICT,
+                R"({"error": "user already exists"})");
+    if (ret != 0)
+        return make_http_response(*this,
+                HTTP_STATUS_INTERNAL_SERVER_ERROR,
+                R"({"error": "database error"})");
+
+    std::string cookie = srv_db_create_cookie(login);
+    if (cookie.empty())
+        return make_http_response(*this,
+                HTTP_STATUS_INTERNAL_SERVER_ERROR,
+                R"({"error": "database error"})");
+
+    /* Directory of new user for personal files */
+    if (create_dir(std::string(BASE_DIR) + "/storage/" + login)) {
+        LOG(LOG_ERROR, "could not create directory for user %s\n",
+                login.c_str());
+        return make_http_response(*this,
+                HTTP_STATUS_INTERNAL_SERVER_ERROR,
+                R"({"error": "could not create user directory"})");
+    }
+
+    /* New user is immediately authorized by generated cookie */
+    response_ptr_t resp = make_http_response(*this,
+            HTTP_STATUS_CREATED);
+
+    resp->AddHeader("Set-Cookie", MakeCookieHeader(cookie));
+    resp->SetBodyRaw(json{{"status", "created"}, {"login", login}}.dump());
+
+    return resp;
+}
+
+response_ptr_t http_request_post_msg::ServeUserLoginRequest()
+{
+    auto [login, password] = ParseLoginPassword(GetBody());
+    int ret = srv_db_check_user_password(login, password);
+
+    /* Failed authorization always returns forbidden, without
+     * details why it failed */
+    if (ret != 0)
+        return make_http_response(*this, HTTP_STATUS_FORBIDDEN,
+                R"({"error": "authorization failed"})");
+
+    std::string cookie = srv_db_create_cookie(login);
+    if (cookie.empty())
+        return make_http_response(*this,
+                HTTP_STATUS_INTERNAL_SERVER_ERROR,
+                R"({"error": "database error"})");
+
+    response_ptr_t resp = make_http_response(*this, HTTP_STATUS_OK);
+
+    resp->AddHeader("Set-Cookie", MakeCookieHeader(cookie));
+    resp->SetBodyRaw(json{{"status", "authorized"},
+            {"login", login}}.dump());
+
+    return resp;
+}
 
 response_ptr_t http_request_post_msg::ServeFileRequest()
 {
-    /* Files can be modified only inside /storage/ directory */
-    if (!path.starts_with("/storage/"))
-        return make_http_response(*this, HTTP_STATUS_FORBIDDEN,
-                "<p>Modifications are allowed only inside"
-                " /storage/ path.</p>\n");
-
     std::string full_path = SRV_CONFIG.base_dir + path;
 
     /* Request target must not be a directory */
@@ -50,6 +141,13 @@ response_ptr_t http_request_post_msg::ServeFileRequest()
 
 response_ptr_t http_request_post_msg::ServeApiRequest()
 {
+    /* Requests to /api/user/ are served without authorization:
+     * they are used for login and creation of new users */
+    if (GetPath() == "/api/user/create")
+        return ServeUserCreateRequest();
+    if (GetPath() == "/api/user/login")
+        return ServeUserLoginRequest();
+
     return make_http_response(*this, HTTP_STATUS_NOT_IMPLEMENTED,
             "<p>API interface is not implemented yet.</p>\n");
 }
@@ -64,5 +162,17 @@ response_ptr_t http_request_post_msg::ServeMethodRequest()
     if (GetPath().starts_with("/api/"))
         return ServeApiRequest();
 
-    return ServeFileRequest();
+    if (!IsAuthorizedRequest())
+        return make_auth_redirect_response(*this);
+
+    /* Writing is allowed only for authorized user and only
+     * inside own /storage/ directory */
+    if (GetPath().starts_with("/storage/") &&
+            is_path_in_user_storage(path, auth_login)) {
+        return ServeFileRequest();
+    } else {
+        return make_http_response(*this, HTTP_STATUS_FORBIDDEN,
+                "<p>Writing is allowed only inside own"
+                " /storage/ directory.</p>\n");
+    }
 }

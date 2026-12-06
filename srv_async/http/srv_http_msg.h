@@ -18,6 +18,7 @@ enum HTTP_STATUS {
     HTTP_STATUS_OK = 200,
     HTTP_STATUS_CREATED = 201,
     HTTP_STATUS_NO_CONTENT = 204,
+    HTTP_STATUS_SEE_OTHER = 303,
     HTTP_STATUS_BAD_REQUEST = 400,
     HTTP_STATUS_FORBIDDEN = 403,
     HTTP_STATUS_NOT_FOUND = 404,
@@ -137,6 +138,9 @@ protected:
     std::vector<query_t> query_seq;
     std::unordered_map<std::string, query_iterator_t> query_map;
 
+    /* Login of authorized user, empty for unauthorized request */
+    std::string auth_login;
+
     void ParseTarget();
     void ParseQueryParams();
     bool PercentDecode(std::string_view in, bool plus_as_space,
@@ -144,6 +148,10 @@ protected:
     std::string GetQueryParam(const std::string &name) const;
 
     void SetErrorCode(HTTP_STATUS code) { error_code = code; }
+
+    std::string ExtractSessionCookie(std::string_view cookie_hdr);
+    void AuthorizeRequest();
+    bool IsAuthorizedRequest();
 
     virtual response_ptr_t ServeMethodRequest();
 };
@@ -176,6 +184,14 @@ public:
 protected:
     response_ptr_t ServeFileRequest();
     response_ptr_t ServeApiRequest();
+
+    /* Handlers of requests to /api/user/: creation of new
+     * user and login as existing one */
+    response_ptr_t ServeUserCreateRequest();
+    response_ptr_t ServeUserLoginRequest();
+
+    std::pair<std::string, std::string> ParseLoginPassword(const std::string &body);
+    std::string MakeCookieHeader(const std::string &cookie);
 };
 
 class http_request_put_msg : public http_request_post_msg {
@@ -184,6 +200,7 @@ public:
 
 private:
     response_ptr_t ServeFileRequest();
+    response_ptr_t ServeApiRequest();
 };
 
 class http_request_delete_msg : public http_request_msg {
@@ -223,6 +240,9 @@ public:
     std::string GetStatusText() const {return status_text; };
 
     void SetBody(const std::string &body);
+    /* Set body without wrapping into html page (json and
+     * other non-html content of api responses) */
+    void SetBodyRaw(const std::string &body);
     void SetBodySize(std::size_t size);
 
     bool IsOk() const {return status_code == HTTP_STATUS_OK; };
@@ -234,5 +254,6 @@ public:
 response_ptr_t make_http_response(const http_request_msg &req, HTTP_STATUS code);
 response_ptr_t make_http_response(const http_request_msg &req, HTTP_STATUS code,
                                 const std::string &b);
+response_ptr_t make_auth_redirect_response(const http_request_msg &req);
 
 #endif /* HTTP_MSG_H */

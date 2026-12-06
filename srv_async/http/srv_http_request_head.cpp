@@ -38,6 +38,18 @@ response_ptr_t http_request_head_msg::ServeMethodRequest()
 
     if (GetPath().starts_with("/api/"))
         return ServeApiRequest();
-    else
-        return ServeFileRequest();
+
+    /* Reading in /storage/ is allowed only for authorized user
+     * and only inside own directory */
+    if (GetPath().starts_with("/storage/")) {
+        if (!IsAuthorizedRequest())
+            return make_auth_redirect_response(*this);
+
+        if (!is_path_in_user_storage(path, auth_login))
+            return make_http_response(*this, HTTP_STATUS_FORBIDDEN,
+                "<p>Reading in /storage/ is allowed only inside"
+                " own directory.</p>\n");
+    }
+
+    return ServeFileRequest();
 }

@@ -7,8 +7,11 @@ server instance and check status codes, headers, response bodies
 and files on disk.
 
 - `http_file_methods/` — tests of file serving for all http methods
-  (GET/HEAD/POST/PUT/DELETE), of the /storage/ modification policy
-  and of large request/response bodies
+  (GET/HEAD/POST/PUT/DELETE) under the user authorization rules and of
+  large request/response bodies
+- `user_auth/` — tests of multi-user authorization: anonymous access
+  rules, creation of users and login via /api/user/, authorization by
+  session cookie and isolation of personal /storage/ directories
 
 General rules for all test directories:
 

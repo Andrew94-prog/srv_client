@@ -8,9 +8,11 @@ is in `srv_fs.cpp` (uses `std::filesystem` and file streams).
 # libfs/srv_fs.h
 
 Interface of the file-system helper library, used by the http layer when
-serving static files (HEAD/GET), handling uploads (POST/PUT) and deletions
-(DELETE). All functions operate on absolute paths — callers build them as
-`SRV_CONFIG.base_dir` + request path.
+serving static files (HEAD/GET), handling uploads (POST/PUT), deletions
+(DELETE), creating directories of new users and checking that a request
+path belongs to the personal storage of a user. All functions operate on
+absolute paths (or normalized request paths for the storage check) —
+callers build them as `SRV_CONFIG.base_dir` + request path.
 
 ## `bool dir_access_ok(const std::string &dpath)`
 
@@ -96,3 +98,33 @@ cooperation with the scheduler.
 
 Return value: 0 on success, -1 if nothing was removed (no such file) or
 the removal failed.
+
+## `int create_dir(const std::string &dpath)`
+
+Parameters:
+- `dpath` — absolute path of the directory to create
+
+Description:
+Creates one directory with `std::filesystem::create_directory()` (with
+error code, no exceptions) — the parent directory must already exist. An
+already existing directory is not an error, so the call is idempotent.
+Used when creating a new user to make its personal `/storage/<login>/`
+directory.
+
+Return value: 0 on success (including already existing directory), -1 if
+the directory could not be created.
+
+## `bool is_path_in_user_storage(const std::string &path, const std::string &login)`
+
+Parameters:
+- `path` — normalized request path
+- `login` — login of the authorized user
+
+Description:
+Checks that the path belongs to the user's personal storage: equals
+"/storage/<login>" or starts with "/storage/<login>/". The strict prefix
+with the trailing slash prevents matching of sibling logins that share a
+prefix (e.g. "alice" and "alice2"). Used by the http method classes in
+their write and read access checks.
+
+Return value: true if the path is the user's own directory or inside it.

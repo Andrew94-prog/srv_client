@@ -88,3 +88,22 @@ int remove_file(const string &fpath)
 
     return 0;
 }
+
+int create_dir(const string &dpath)
+{
+    error_code ec;
+    bool created = filesystem::create_directory(dpath, ec);
+
+    /* Already existing directory is not an error */
+    if (ec || (!created && !filesystem::is_directory(dpath, ec)))
+        return -1;
+
+    return 0;
+}
+
+bool is_path_in_user_storage(const string &path, const string &login)
+{
+    string user_dir = "/storage/" + login;
+
+    return path == user_dir || path.starts_with(user_dir + "/");
+}

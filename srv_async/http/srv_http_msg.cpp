@@ -19,6 +19,7 @@ const std::vector<std::string> HTTP_STATUS_TEXT = [] {
     text[HTTP_STATUS_OK] = "OK";
     text[HTTP_STATUS_CREATED] = "Created";
     text[HTTP_STATUS_NO_CONTENT] = "No Content";
+    text[HTTP_STATUS_SEE_OTHER] = "See Other";
     text[HTTP_STATUS_BAD_REQUEST] = "Bad Request";
     text[HTTP_STATUS_FORBIDDEN] = "Forbidden";
     text[HTTP_STATUS_NOT_FOUND] = "Not Found";

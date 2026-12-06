@@ -74,6 +74,12 @@ void http_response_msg::SetBody(const std::string &b)
     AddHeader("Content-Length", body.size());
 }
 
+void http_response_msg::SetBodyRaw(const std::string &b)
+{
+    http_msg::SetBody(b);
+    AddHeader("Content-Length", body.size());
+}
+
 void http_response_msg::SetBodySize(std::size_t size)
 {
     AddHeader("Content-Length", size);
@@ -124,4 +130,13 @@ response_ptr_t make_http_response(const http_request_msg &req, HTTP_STATUS code,
                                 const std::string &b)
 {
     return std::make_shared<http_response_msg>(req, code, b);
+}
+
+response_ptr_t make_auth_redirect_response(const http_request_msg &req)
+{
+    response_ptr_t resp = make_http_response(req,
+            HTTP_STATUS_SEE_OTHER, "");
+
+    resp->AddHeader("Location", "/authorization.html");
+    return resp;
 }

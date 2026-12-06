@@ -13,6 +13,7 @@
 #include "srv_defs.h"
 #include "srv_http_msg.h"
 #include "srv_http_msg_internal.h"
+#include "libdb/srv_db.h"
 
 void http_request_msg::ParseRequestHeader(std::string_view buf)
 {
@@ -93,6 +94,8 @@ void http_request_msg::ParseRequestHeader(std::string_view buf)
     if (http_request_msg::MethodHasBody(method) &&
             !HasHeader("content-length"))
         return fail(HTTP_STATUS_LENGTH_REQUIRED);
+
+    AuthorizeRequest();
 }
 
 void http_request_msg::ParseTarget()
@@ -321,4 +324,43 @@ response_ptr_t http_request_msg::ServeMethodRequest()
     /* Should not be called for valid requests of base class type */
     return make_http_response(*this,
             HTTP_STATUS_INTERNAL_SERVER_ERROR, "Internal server error");
+}
+
+/* Extract value of session cookie from value of Cookie header
+ * field: sequence of "name=value" pairs separated by ';' */
+std::string http_request_msg::ExtractSessionCookie(std::string_view cookie_hdr)
+{
+    while (!cookie_hdr.empty()) {
+        size_t semicolon = cookie_hdr.find(';');
+        std::string_view pair = cookie_hdr.substr(0,
+                semicolon == std::string_view::npos ?
+                cookie_hdr.size() : semicolon);
+
+        pair = trim_spaces(pair);
+        size_t eq = pair.find('=');
+        if (eq != std::string_view::npos &&
+                to_lower(pair.substr(0, eq)) == SESSION_COOKIE_NAME)
+            return std::string(pair.substr(eq + 1));
+
+        if (semicolon == std::string_view::npos)
+            break;
+        cookie_hdr.remove_prefix(semicolon + 1);
+    }
+    return "";
+}
+
+void http_request_msg::AuthorizeRequest()
+{
+    if (HasHeader("Cookie")) {
+        std::string cookie = ExtractSessionCookie(
+                AsString(GetHeaderValue("Cookie")));
+
+        if (!cookie.empty())
+            auth_login = srv_db_login_by_cookie(cookie);
+    }
+}
+
+bool http_request_msg::IsAuthorizedRequest()
+{
+    return !auth_login.empty();
 }

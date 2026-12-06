@@ -65,6 +65,10 @@ echo '<html><body>test index</body></html>' \
         > "$RUN_DIR/public/index.html"
 echo 'hello from downloadable file' > "$RUN_DIR/public/files/hello.txt"
 echo 'body {}' > "$RUN_DIR/public/static/style.css"
+cp "$PROJ_DIR/public/authorization.html" \
+        "$RUN_DIR/public/authorization.html" 2>/dev/null || \
+        echo '<html><body>authorization placeholder</body></html>' \
+        > "$RUN_DIR/public/authorization.html"
 
 # Config: same as the project one, but with own port, log and base dir
 sed -e "s/^port:.*/port: $TEST_PORT/" \

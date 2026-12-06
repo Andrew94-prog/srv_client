@@ -12,12 +12,6 @@
 
 response_ptr_t http_request_put_msg::ServeFileRequest()
 {
-    /* Files can be modified only inside /storage/ directory */
-    if (!path.starts_with("/storage/"))
-        return make_http_response(*this, HTTP_STATUS_FORBIDDEN,
-                "<p>Modifications are allowed only inside"
-                " /storage/ path.</p>\n");
-
     std::string full_path = SRV_CONFIG.base_dir + path;
 
     /* Request target must not be a directory */
@@ -55,6 +49,14 @@ response_ptr_t http_request_put_msg::ServeFileRequest()
     return resp;
 }
 
+/* Requests with database access (/api/user/create, login) are
+ * handled only by POST requests */
+response_ptr_t http_request_put_msg::ServeApiRequest()
+{
+    return make_http_response(*this, HTTP_STATUS_NOT_IMPLEMENTED,
+            "<p>API interface is not implemented yet.</p>\n");
+}
+
 response_ptr_t http_request_put_msg::ServeMethodRequest()
 {
     /* Requests to another host are not served */
@@ -62,8 +64,20 @@ response_ptr_t http_request_put_msg::ServeMethodRequest()
         return make_http_response(*this, HTTP_STATUS_FORBIDDEN,
                 "Forbidden");
 
+    if (!IsAuthorizedRequest())
+        return make_auth_redirect_response(*this);
+
     if (GetPath().starts_with("/api/"))
         return ServeApiRequest();
 
-    return ServeFileRequest();
+    /* Writing is allowed only for authorized user and only
+     * inside own /storage/ directory */
+    if (GetPath().starts_with("/storage/") &&
+            is_path_in_user_storage(path, auth_login)) {
+        return ServeFileRequest();
+    } else {
+        return make_http_response(*this, HTTP_STATUS_FORBIDDEN,
+                "<p>Writing is allowed only inside own"
+                " /storage/ directory.</p>\n");
+    }
 }

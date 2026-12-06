@@ -12,6 +12,46 @@ TESTS_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 PASS=0
 FAIL=0
 
+# Unique login for one run of a suite (users are stored in
+# database permanently, logins must not collide between runs)
+unique_login()
+{
+    echo "t$$_$RANDOM"
+}
+
+# Create new user via /api/user/create and print value of
+# its session cookie ("" on failure)
+new_user_cookie()
+{
+    local login="$1" password="$2"
+
+    curl -s -i -m 10 -X POST -H "Host: $HOST_NAME" \
+            -d "{\"login\": \"$login\", \"password\": \"$password\"}" \
+            "$BASE_URL/api/user/create" | tr -d '\r' | \
+            grep -i '^set-cookie:' | \
+            sed 's/.*srv_session=\([^;]*\).*/\1/'
+}
+
+# Login as existing user via /api/user/login and print value
+# of its session cookie ("" on failure)
+login_user_cookie()
+{
+    local login="$1" password="$2"
+
+    curl -s -i -m 10 -X POST -H "Host: $HOST_NAME" \
+            -d "{\"login\": \"$login\", \"password\": \"$password\"}" \
+            "$BASE_URL/api/user/login" | tr -d '\r' | \
+            grep -i '^set-cookie:' | \
+            sed 's/.*srv_session=\([^;]*\).*/\1/'
+}
+
+# Value of Cookie header field for session cookie. Use it
+# quoted: -H "$(cookie_hdr "$COOKIE")"
+cookie_hdr()
+{
+    echo "Cookie: srv_session=$1"
+}
+
 # One request to the tested server, prints http status code.
 # Additional curl arguments are passed as is
 req()

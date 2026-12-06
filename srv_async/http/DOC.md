@@ -217,9 +217,11 @@ Return value: none.
 Common class of http requests received from clients. In addition to header
 and body storage it holds the request line parts (method, target, version),
 the parsed target (normalized path plus raw query string with decoded
-parameters), the `Host` header value and the error code. Also implements
-the registry of supported http methods (`methods_info`) used by the static
-factory `Create()` and by `MethodHasBody()`.
+parameters), the `Host` header value, the error code and the result of the
+authorization check. Also implements the registry of supported http methods
+(`methods_info`) used by the static factory `Create()` and by
+`MethodHasBody()`, and the authorization helpers `ExtractSessionCookie()` /
+`AuthorizeRequest()` / `IsAuthorizedRequest()`.
 
 Nested types: `query_t` (one decoded key/value parameter),
 `query_iterator_t`, and `method_info_t` — per-method description with a
@@ -227,7 +229,9 @@ factory `creator` and a `has_body` flag.
 
 Protected data members: `method`, `target`, `version`, `host`, `path`,
 `query_s`, `error_code`, `query_seq` (parameters in order of appearance),
-`query_map` (name to last occurrence).
+`query_map` (name to last occurrence) and `auth_login` (login of the
+authorized user, empty for unauthorized requests — resolved once by
+`AuthorizeRequest()` at the end of `ParseRequestHeader()`).
 
 ### `http_request_msg()` — public
 
@@ -420,7 +424,9 @@ is accepted only for body-carrying methods, must be a decimal number fully
 consumed by `from_chars` (else 400) and not exceed `MAX_HTTP_BODY_SIZE`
 (else 413), and is stored via the numeric `AddHeader()`; other fields are
 stored as strings. A body-method request without `Content-Length` gets 411.
-Parsing stops at the first error, recorded in `error_code`.
+Parsing stops at the first error, recorded in `error_code`. On success
+`AuthorizeRequest()` resolves the session cookie at the end, so serving
+works with the already known `auth_login`.
 
 Return value: none — the result is in the member fields and the error code.
 
@@ -550,6 +556,47 @@ parsing/serving reacts via `IsOk()`.
 
 Return value: none.
 
+### `std::string ExtractSessionCookie(std::string_view cookie_hdr)` — protected
+
+Parameters:
+- `cookie_hdr` — value of the "Cookie" header field of the request
+
+Description:
+Splits the cookie header into "name=value" pairs at ';' and extracts the
+value of the session cookie (`SESSION_COOKIE_NAME`, name compared
+case-insensitively). Used by `AuthorizeRequest()`.
+
+Return value: the session cookie value or "" if it is not present.
+
+### `void AuthorizeRequest()` — protected
+
+Parameters:
+- none (operates on the "Cookie" header and the database)
+
+Description:
+Resolves the authorization of the request: extracts the session cookie
+from the "Cookie" header with `ExtractSessionCookie()` and looks the login
+up in the database via `srv_db_login_by_cookie()` (libdb), storing the
+result in `auth_login` — empty for an unauthorized request (no cookie
+header, unknown cookie or database error). Called once at the end of
+`ParseRequestHeader()`, so every successfully parsed request is
+authorized before serving starts and the method classes only read the
+result.
+
+Return value: none — the result is in the `auth_login` member.
+
+### `bool IsAuthorizedRequest()` — protected
+
+Parameters:
+- none
+
+Description:
+Tells whether the request is authorized: `auth_login` was resolved to a
+non-empty login during parsing. Used by the method classes to decide
+between serving and the redirect to the authorization page.
+
+Return value: true if the request has a valid session cookie.
+
 ### `virtual response_ptr_t ServeMethodRequest()` — protected, virtual
 
 Parameters:
@@ -579,8 +626,11 @@ Description:
 Routing of a HEAD request. For a foreign host: plug pages — "/" and
 "/index.html" get an empty 200 response, anything else gets 404. For this
 host: the path "/" is extended to "/index.html", "/api/" paths go to
-`ServeApiRequest()`, the rest to `ServeFileRequest()`. The returned response
-has no body.
+`ServeApiRequest()`. For paths inside "/storage/" the request must be
+authorized and the path must belong to the user's own directory:
+unauthorized requests are redirected to "/authorization.html" (303), an
+authorized user reaching outside its own directory gets 403. The rest goes
+to `ServeFileRequest()`. The returned response has no body.
 
 Return value: response without body for the HEAD request.
 
@@ -625,7 +675,12 @@ Routing of a GET request, mirroring the HEAD version but with bodies. For a
 foreign host: "/" and "/index.html" get a 200 response with a welcome text,
 any other path gets 404 with a body naming the requested page. For this
 host: the path "/" is extended to "/index.html", "/api/" paths go to
-`ServeApiRequest()`, the rest to `ServeFileRequest()`.
+`ServeApiRequest()`. For paths inside "/storage/" the request must be
+authorized and the path must belong to the user's own directory (303
+redirect to "/authorization.html" for unauthorized requests, 403 outside
+the own directory), the rest goes to `ServeFileRequest()` — so everything
+outside "/storage" (the site pages, "/static") is readable without
+authorization.
 
 Return value: response with body for the GET request.
 
@@ -658,8 +713,9 @@ Return value: 501 response with explanatory body.
 
 ## class http_request_post_msg : public http_request_msg
 
-Class of POST requests: storing of the received body in the file with the
-path of the request target (created or replaced) under the base directory.
+Class of POST requests: handling of "/api/user/" requests (creation of new
+users and login as existing ones, both without authorization) and storing
+of the received body in the file with the path of the request target.
 Also the base class for `http_request_put_msg`, which reuses the same
 routing and differs only in response status codes.
 
@@ -671,12 +727,15 @@ Parameters:
 Description:
 Routing of a POST request. For a foreign host: 403 "Forbidden" — the server
 is not a proxy. For this host: paths starting with "/api/" go to
-`ServeApiRequest()`, the rest to `ServeFileRequest()`. Unlike GET/HEAD the
-path "/" is not extended to "/index.html": for write methods the root is
-the base directory itself and such requests end with the 409 response of
-`ServeFileRequest()`.
+`ServeApiRequest()` without an authorization check (login and user
+creation must work for unauthorized clients). All other paths require
+authorization: without a valid session cookie the request is redirected to
+"/authorization.html" (303); an authorized user may write only inside its
+own "/storage/<login>/" directory — everything else (including "/" and
+"/static/") yields 403. Requests that pass go to `ServeFileRequest()`.
 
-Return value: response for the POST request (403 / 409 / 500 / 200).
+Return value: response for the POST request (403 / 303 / 409 / 500 / 200
+or the result of the api handlers).
 
 ### `response_ptr_t ServeFileRequest()` — protected
 
@@ -684,10 +743,9 @@ Parameters:
 - none (operates on the parsed request path and the received body)
 
 Description:
-Stores the request body as a file. First the additional modification check:
-the target path must be inside "/storage/" — files outside it (including
-"/" and "/static/") are read-only for POST/PUT/DELETE, such requests get
-403 "Forbidden". Then builds `SRV_CONFIG.base_dir` + path and checks it
+Stores the request body as a file. Called only after the write access
+checks of `ServeMethodRequest()` succeeded, so the target is inside the
+user's own directory. Builds `SRV_CONFIG.base_dir` + path and checks it
 with libfs helpers. The target must not be an existing directory and the
 parent directory must already exist (it is not created by the request) —
 otherwise 409 "Conflict". `upload_file()` writes the body (chunked writing
@@ -703,11 +761,75 @@ Parameters:
 - none (operates on the parsed request path)
 
 Description:
-Plug handler for requests to the "/api/" part: returns 501 "Not
-Implemented", since the api interface requires the database. Future api
-handlers will be dispatched here.
+Dispatch of api requests: "/api/user/create" goes to
+`ServeUserCreateRequest()`, "/api/user/login" to `ServeUserLoginRequest()`,
+any other "/api/" path returns 501 "Not Implemented". Future api handlers
+will be dispatched here.
 
-Return value: 501 response.
+Return value: response of the api handler or 501 response.
+
+### `response_ptr_t ServeUserCreateRequest()` — protected
+
+Parameters:
+- none (operates on the received json body)
+
+Description:
+Handler of "/api/user/create": the body is parsed by `ParseLoginPassword()`
+— a broken json yields an empty login/password pair, which
+`srv_db_create_user()` (libdb) rejects with -EINVAL → 400 "invalid login or
+password". A taken login yields 409 "Conflict", database errors 500. On
+success `srv_db_create_cookie()` generates the session cookie, then the
+personal directory "/storage/<login>/" is created with `create_dir()`
+(libfs) — failure yields 500. The response is 201 "Created" with a
+"Set-Cookie" header (the new user is immediately authorized) and a json
+body `{"status": "created", "login": ...}` installed with `SetBodyRaw()`.
+
+Return value: ready response (201, 400, 409 or 500).
+
+### `response_ptr_t ServeUserLoginRequest()` — protected
+
+Parameters:
+- none (operates on the received json body)
+
+Description:
+Handler of "/api/user/login": the body is parsed by `ParseLoginPassword()`;
+`srv_db_check_user_password()` (libdb) verifies the password. Any failure —
+unknown login, wrong password or a broken json body (which yields an empty
+login/password pair) — returns 403 "Forbidden" without details, so
+responses do not reveal which logins exist. On success
+`srv_db_create_cookie()` generates a new session cookie (old cookies stay
+valid), the response is 200 with a "Set-Cookie" header and a json body
+`{"status": "authorized", "login": ...}`.
+
+Return value: ready response (200 or 403).
+
+### `std::pair<std::string, std::string> ParseLoginPassword(const std::string &body)` — protected
+
+Parameters:
+- `body` — request body of an /api/user/ request
+
+Description:
+Parses the body as a json object (nlohmann/json, exceptions disabled) and
+extracts the string fields "login" and "password". Fails on non-json body,
+non-object json or missing/non-string fields. Used by both api user
+handlers; the empty pair flows into the database functions, which reject
+it (create → 400, login → 403).
+
+Return value: the (login, password) pair, or an empty pair if the body is
+not valid json with both string fields.
+
+### `std::string MakeCookieHeader(const std::string &cookie)` — protected
+
+Parameters:
+- `cookie` — session cookie value
+
+Description:
+Builds the value of the "Set-Cookie" header for an authorization session:
+"srv_session=<cookie>; Path=/; HttpOnly" — the cookie is sent for all paths
+and is not available to client-side scripts. Used by the user creation and
+login handlers.
+
+Return value: the header value.
 
 ## class http_request_put_msg : public http_request_post_msg
 
@@ -721,11 +843,17 @@ Parameters:
 - none
 
 Description:
-Routing of a PUT request, mirroring the POST version: 403 for a foreign
-host, "/api/" paths to the inherited `ServeApiRequest()`, the rest to the
-PUT version of `ServeFileRequest()`.
+Routing of a PUT request. For a foreign host: 403 "Forbidden". For this
+host: the authorization check comes before the api routing — an
+unauthorized request is redirected to "/authorization.html" (303)
+regardless of the path. An authorized user may write only inside its own
+"/storage/<login>/" directory — everything else (including "/" and
+"/static/") yields 403; "/api/" paths of an authorized user go to the PUT
+version of `ServeApiRequest()` (501, since api requests are served only by
+POST). Requests that pass go to the PUT version of `ServeFileRequest()`.
 
-Return value: response for the PUT request (403 / 409 / 500 / 201 / 204).
+Return value: response for the PUT request (403 / 303 / 501 / 409 / 500 /
+201 / 204).
 
 ### `response_ptr_t ServeFileRequest()` — private
 
@@ -733,15 +861,26 @@ Parameters:
 - none (operates on the parsed request path and the received body)
 
 Description:
-Same validation and writing as the POST implementation: the modification
-check allows only paths inside "/storage/" (403 otherwise), the target is
-not a directory, the parent directory exists — else 409; `upload_file()`
-failure — 500. On success with a replaced existing file returns 204 "No
-Content" without body; for a newly created file returns 201 "Created" with
-a "Location" header pointing at the request path and a body naming the
+Same validation and writing as the POST implementation (called after the
+write access checks of `ServeMethodRequest()`): the target is not a
+directory, the parent directory exists — else 409; `upload_file()` failure
+— 500. On success with a replaced existing file returns 204 "No Content"
+without body; for a newly created file returns 201 "Created" with a
+"Location" header pointing at the request path and a body naming the
 created file.
 
 Return value: ready response (201, 204, 409 or 500).
+
+### `response_ptr_t ServeApiRequest()` — private
+
+Parameters:
+- none (operates on the parsed request path)
+
+Description:
+Returns 501 "Not Implemented": requests with database access
+("/api/user/create", "/api/user/login") are served only by POST requests.
+
+Return value: 501 response.
 
 ## class http_request_delete_msg : public http_request_msg
 
@@ -755,10 +894,17 @@ Parameters:
 - none
 
 Description:
-Routing of a DELETE request: 403 for a foreign host, "/api/" paths go to
-`ServeApiRequest()`, the rest to `ServeFileRequest()`.
+Routing of a DELETE request. For a foreign host: 403 "Forbidden". For this
+host: the authorization check comes before the api routing — an
+unauthorized request is redirected to "/authorization.html" (303)
+regardless of the path. An authorized user may remove files only inside
+its own "/storage/<login>/" directory — everything else (including "/"
+and "/static/") yields 403; "/api/" paths of an authorized user go to
+`ServeApiRequest()` (501, since api requests are served only by POST).
+Requests that pass go to `ServeFileRequest()`.
 
-Return value: response for the DELETE request (403 / 404 / 500 / 204).
+Return value: response for the DELETE request (403 / 303 / 501 / 404 / 500
+/ 204).
 
 ### `response_ptr_t ServeFileRequest()` — protected
 
@@ -766,11 +912,11 @@ Parameters:
 - none (operates on the parsed request path)
 
 Description:
-Removes the file. First the additional modification check: the target path
-must be inside "/storage/" — deletion of files outside it (including "/"
-and "/static/") is forbidden with 403. Then builds `SRV_CONFIG.base_dir` +
-path and checks it with `file_access_ok()` (libfs). A path that is not an
-existing regular file (including directories and the root "/") yields 404;
+Removes the file. Called only after the write access checks of
+`ServeMethodRequest()` succeeded, so the target is inside the user's own
+directory. Builds `SRV_CONFIG.base_dir` + path and checks it with
+`file_access_ok()` (libfs). A path that is not an existing regular file
+(including directories and the user directory itself) yields 404;
 `remove_file()` failure yields 500. On success returns 204 "No Content"
 without body.
 
@@ -895,6 +1041,19 @@ set to the final body size, so serialization and the byte count agree.
 
 Return value: none.
 
+### `void SetBodyRaw(const std::string &b)` — public
+
+Parameters:
+- `b` — body content to install as is
+
+Description:
+Counterpart of `SetBody()` without the html page wrapping: the content is
+installed unchanged and only the "Content-Length" header is added. Used by
+api handlers for json bodies, where wrapping into an html page would
+corrupt the content.
+
+Return value: none.
+
 ### `void SetBodySize(std::size_t size)` — public
 
 Parameters:
@@ -997,6 +1156,22 @@ whenever a textual page is returned — plug pages, error explanations,
 
 Return value: shared pointer to the created response.
 
+## `response_ptr_t make_auth_redirect_response(const http_request_msg &req)` — free function
+
+Parameters:
+- `req` — the unauthorized request
+
+Description:
+Builds the standard response for unauthorized access: 303 "See Other"
+with an empty body and "Location: /authorization.html" — the page with
+the authorization frontend (login form and new user creation; currently
+a placeholder). Declared in `srv_http_msg.h` next to the
+`make_http_response()` factories, implemented in
+`srv_http_response_msg.cpp`; returned by the method classes whenever
+`IsAuthorizedRequest()` is false.
+
+Return value: the redirect response.
+
 # http/srv_http_send_recv.h
 
 Receiving and sending of complete http messages from/to the current client,
@@ -1098,8 +1273,10 @@ Return value: view of the method token, or an empty view if not found.
 
 Internal helpers shared between the http message implementation files; not
 part of the public server interface. Also defines the `BASE_DIR` macro
-(short alias for `SRV_CONFIG.base_dir`) and re-exports the `MIME_TYPES`
-declaration. Implementation is in `srv_http_msg_internal.cpp`.
+(short alias for `SRV_CONFIG.base_dir`), the constant
+`SESSION_COOKIE_NAME` ("srv_session" — name of the authorization session
+cookie) and re-exports the `MIME_TYPES` declaration. Implementation is in
+`srv_http_msg_internal.cpp`.
 
 ## `std::string to_lower(std::string_view s)`
 

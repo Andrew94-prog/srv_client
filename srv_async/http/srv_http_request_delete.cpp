@@ -10,12 +10,6 @@
 
 response_ptr_t http_request_delete_msg::ServeFileRequest()
 {
-    /* Files can be modified only inside /storage/ directory */
-    if (!path.starts_with("/storage/"))
-        return make_http_response(*this, HTTP_STATUS_FORBIDDEN,
-                "<p>Modifications are allowed only inside"
-                " /storage/ path.</p>\n");
-
     std::string full_path = SRV_CONFIG.base_dir + path;
 
     /* Only regular files are removed, directories
@@ -48,8 +42,20 @@ response_ptr_t http_request_delete_msg::ServeMethodRequest()
         return make_http_response(*this, HTTP_STATUS_FORBIDDEN,
                 "Forbidden");
 
+    if (!IsAuthorizedRequest())
+        return make_auth_redirect_response(*this);
+
     if (GetPath().starts_with("/api/"))
         return ServeApiRequest();
 
-    return ServeFileRequest();
+    /* Removing of files is allowed only for authorized user
+     * and only inside own /storage/ directory */
+    if (GetPath().starts_with("/storage/") &&
+            is_path_in_user_storage(path, auth_login)) {
+        return ServeFileRequest();
+    } else {
+        return make_http_response(*this, HTTP_STATUS_FORBIDDEN,
+                "<p>Writing is allowed only inside own"
+                " /storage/ directory.</p>\n");
+    }
 }

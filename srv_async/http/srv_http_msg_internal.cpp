@@ -8,6 +8,8 @@
 #include "srv_http_msg_internal.h"
 
 
+const std::string SESSION_COOKIE_NAME = "srv_session";
+
 std::string to_lower(std::string_view s)
 {
     std::string result(s);

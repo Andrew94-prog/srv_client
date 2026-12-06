@@ -12,8 +12,10 @@
 
 #define BASE_DIR SRV_CONFIG.base_dir
 
-extern const std::unordered_map<std::string, std::string> MIME_TYPES;
+/* Name of cookie with authorization session of user */
+extern const std::string SESSION_COOKIE_NAME;
 
+extern const std::unordered_map<std::string, std::string> MIME_TYPES;
 
 std::string to_lower(std::string_view s);
 /* Case-insensitive search of "needle" inside "haystack" */
