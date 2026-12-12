@@ -237,3 +237,23 @@ std::string srv_db_login_by_cookie(const std::string &cookie)
         return "";
     }
 }
+
+int srv_db_remove_cookie(const std::string &cookie)
+{
+    if (cookie.empty())
+        return -EINVAL;
+
+    try {
+        std::unique_ptr<sql::PreparedStatement> stmt(db_conn->
+                prepareStatement("DELETE FROM " COOKIES_TABLE
+                " WHERE cookie = ?"));
+        stmt->setString(1, cookie);
+        stmt->executeUpdate();
+
+        return 0;
+    } catch (const sql::SQLException &e) {
+        LOG(LOG_ERROR, "removal of cookie failed: %s (error %d)\n",
+                e.what(), e.getErrorCode());
+        return -EIO;
+    }
+}

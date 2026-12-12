@@ -57,6 +57,12 @@ std::string srv_db_create_cookie(const std::string &login);
  * Returns login or "" if there is no such cookie */
 std::string srv_db_login_by_cookie(const std::string &cookie);
 
+/* Remove record of cookie, the session becomes invalid.
+ * Removing of unknown cookie is not an error. Returns 0 on
+ * success, -EINVAL if cookie is empty, -EIO on database
+ * failure */
+int srv_db_remove_cookie(const std::string &cookie);
+
 #endif /* __cplusplus */
 
 #endif /* SRV_DB_H */

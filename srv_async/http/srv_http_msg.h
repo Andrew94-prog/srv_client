@@ -138,6 +138,8 @@ protected:
     std::vector<query_t> query_seq;
     std::unordered_map<std::string, query_iterator_t> query_map;
 
+    /* Authorization cookie */
+    std::string auth_cookie;
     /* Login of authorized user, empty for unauthorized request */
     std::string auth_login;
 
@@ -197,9 +199,10 @@ protected:
     response_ptr_t ServeApiRequest();
 
     /* Handlers of requests to /api/user/: creation of new
-     * user and login as existing one */
+     * user, login as existing one and logout */
     response_ptr_t ServeUserCreateRequest();
     response_ptr_t ServeUserLoginRequest();
+    response_ptr_t ServeUserLogoutRequest();
 
     std::pair<std::string, std::string> ParseLoginPassword(const std::string &body);
     std::string MakeCookieHeader(const std::string &cookie);

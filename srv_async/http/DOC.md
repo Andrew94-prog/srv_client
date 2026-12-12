@@ -231,9 +231,12 @@ factory `creator` and a `has_body` flag.
 
 Protected data members: `method`, `target`, `version`, `host`, `path`,
 `query_s`, `error_code`, `query_seq` (parameters in order of appearance),
-`query_map` (name to last occurrence) and `auth_login` (login of the
-authorized user, empty for unauthorized requests — resolved once by
-`AuthorizeRequest()` at the end of `ParseRequestHeader()`).
+`query_map` (name to last occurrence), `auth_cookie` (session cookie from
+the "Cookie" header of the request, stored even when it does not authorize
+— used by the logout handler to know which session to invalidate) and
+`auth_login` (login of the authorized user, empty for unauthorized
+requests — resolved once by `AuthorizeRequest()` at the end of
+`ParseRequestHeader()`).
 
 Static data member: `cookie_login_cache` — `std::unordered_map` from
 session cookie to login, the cache of authorization translations. A lookup
@@ -242,8 +245,11 @@ known to the worker. Entries appear when a new cookie is created for a
 known login (the user creation and login handlers) and when `AuthorizeRequest()`
 meets a cookie for the first time; only successful translations are cached —
 a cookie unknown to the database is requested again next time (and a
-database error is not remembered). Workers are separate processes, so each
-worker keeps its own copy of the cache.
+database error is not remembered). The logout handler removes the entry of
+the invalidated cookie. Workers are separate processes, so each worker
+keeps its own copy of the cache — the logout erases the entry only in the
+worker serving it, and a worker that cached the translation earlier may
+still authorize the logged out cookie until it restarts.
 
 ### `http_request_msg()` — public
 
@@ -587,12 +593,13 @@ Parameters:
 
 Description:
 Resolves the authorization of the request: extracts the session cookie
-from the "Cookie" header with `ExtractSessionCookie()`. The cookie is
-first looked up in the static `cookie_login_cache` — a hit gives the login
-without touching the database. On a miss the login is requested via
-`srv_db_login_by_cookie()` (libdb) and a successful translation is added
-to the cache, so the requests that follow are served from it. An empty
-result (unknown cookie or database error) is not cached and leaves
+from the "Cookie" header with `ExtractSessionCookie()` and stores it in
+the `auth_cookie` member (the method classes use it for the logout). The
+cookie is first looked up in the static `cookie_login_cache` — a hit gives
+the login without touching the database. On a miss the login is requested
+via `srv_db_login_by_cookie()` (libdb) and a successful translation is
+added to the cache, so the requests that follow are served from it. An
+empty result (unknown cookie or database error) is not cached and leaves
 `auth_login` empty — the request is unauthorized. Called once at the end
 of `ParseRequestHeader()`, so every successfully parsed request is
 authorized before serving starts and the method classes only read the
@@ -770,11 +777,11 @@ Return value: 501 response with explanatory body.
 ## class http_request_post_msg : public http_request_msg
 
 Class of POST requests: handling of "/api/user/" requests (creation of new
-users and login as existing ones, both without authorization), storing of
-the received body in the file with the path of the request target and
-creation of directories for targets ending with "/". Also the base class
-for `http_request_put_msg`, which reuses the same routing and differs only
-in response status codes.
+users, login as existing ones and logout of the current session, all
+without authorization), storing of the received body in the file with the
+path of the request target and creation of directories for targets ending
+with "/". Also the base class for `http_request_put_msg`, which reuses the
+same routing and differs only in response status codes.
 
 ### `response_ptr_t ServeMethodRequest()` — public, override
 
@@ -842,8 +849,9 @@ Parameters:
 Description:
 Dispatch of api requests: "/api/user/create" goes to
 `ServeUserCreateRequest()`, "/api/user/login" to `ServeUserLoginRequest()`,
-any other "/api/" path returns 501 "Not Implemented". Future api handlers
-will be dispatched here.
+"/api/user/logout" to `ServeUserLogoutRequest()`, any other "/api/" path
+returns 501 "Not Implemented". Future api handlers will be dispatched
+here.
 
 Return value: response of the api handler or 501 response.
 
@@ -885,6 +893,27 @@ the cache. The response is 200 with a "Set-Cookie" header and a json body
 `{"status": "authorized", "login": ...}`.
 
 Return value: ready response (200 or 403).
+
+### `response_ptr_t ServeUserLogoutRequest()` — protected
+
+Parameters:
+- none (operates on the session cookie of the request)
+
+Description:
+Handler of "/api/user/logout": invalidates the current session — the
+cookie stored in `auth_cookie` by `AuthorizeRequest()`. Without a session
+cookie in the request the logout is impossible and yields 403 "Forbidden".
+Otherwise `srv_db_remove_cookie()` (libdb) deletes the cookie record from
+the database and the translation is erased from `cookie_login_cache`, so
+requests with this cookie are unauthorized regardless of which of the two
+says no first; a database failure yields 500. Removing an already unknown
+cookie is not an error, so a repeated logout succeeds too. The response
+is 200 with a "Set-Cookie" header carrying an empty cookie value with
+"Max-Age=0" (the client forgets the session cookie) and a json body
+`{"status": "logged out"}`. Only the requested session ends — other
+cookies of the same user stay valid.
+
+Return value: ready response (200, 403 or 500).
 
 ### `std::pair<std::string, std::string> ParseLoginPassword(const std::string &body)` — protected
 

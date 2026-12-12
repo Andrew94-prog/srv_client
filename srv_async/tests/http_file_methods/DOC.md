@@ -49,7 +49,13 @@ Files:
   out-of-bounds fix) and two requests on one keep-alive connection
 - `test_post_request.sh` — tests of POST requests only: /api/user/
   handling (user creation 201 with Set-Cookie, login 200, wrong
-  password 403, broken json 400, unknown endpoint 501), storing of
+  password 403, broken json 400, unknown endpoint 501), logout of the
+  current session via /api/user/logout (200 with a "Set-Cookie" header
+  that clears the cookie on the client with Max-Age=0 and a json body;
+  the request with the logged out cookie on the same connection is
+  unauthorized, proving the invalidation in database and in the cache of
+  the worker; other sessions of the same user survive; logout without a
+  session cookie yields 403), storing of
   files (created/replaced reporting with content verification on disk;
   unauthorized 303, other users' storage and paths outside /storage
   403) and creation of directories for targets ending with '/' — the

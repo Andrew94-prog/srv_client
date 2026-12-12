@@ -52,6 +52,61 @@ check "api unknown endpoint" 501 "$(req -X POST --data-binary '' \
         "$BASE_URL/api/user/unknown")"
 
 # ------------------------------------------------------------------
+# POST /api/user/logout: invalidation of current session cookie
+# in database and in cache
+
+LOGOUT_USER=$(unique_login)
+new_user_cookie "$LOGOUT_USER" "api_pw" >/dev/null
+LC1=$(login_user_cookie "$LOGOUT_USER" "api_pw")
+LC2=$(login_user_cookie "$LOGOUT_USER" "api_pw")
+if [ -z "$LC1" ] || [ -z "$LC2" ]; then
+    echo "FAIL: could not login user for logout checks"
+    exit 1
+fi
+LC1H="Cookie: srv_session=$LC1"
+LC2H="Cookie: srv_session=$LC2"
+
+check "logout status" 200 "$(req -X POST --data-binary '' \
+        -H "$LC1H" "$BASE_URL/api/user/logout")"
+
+resp=$(curl -s -i -m 10 -X POST -H "Host: $HOST_NAME" -H "$LC1H" \
+        --data-binary '' "$BASE_URL/api/user/logout")
+case "$resp" in
+    *"ax-Age=0"*) clear_cookie="yes" ;;
+    *)            clear_cookie="no" ;;
+esac
+check "logout clears cookie on client" "yes" "$clear_cookie"
+body=$(echo "$resp" | tail -1)
+case "$body" in
+    *"logged out"*) logout_body="yes" ;;
+    *)              logout_body="no" ;;
+esac
+check "logout reports status in json body" "yes" "$logout_body"
+
+# The storage request immediately after logout is sent on the
+# same connection, so it is served by the same worker: it must
+# be unauthorized, because logout removed the cookie from
+# database and from cache of this worker. Curl writes out once
+# per transfer, so two statuses concatenate
+out=$(curl -s -o /dev/null -o /dev/null -w '%{http_code}' -m 10 \
+        -X POST --data-binary '' -H "Host: $HOST_NAME" -H "$LC1H" \
+        "$BASE_URL/api/user/logout" \
+        "$BASE_URL/storage/$LOGOUT_USER/probe.txt")
+check "storage request after logout on same connection" \
+        "200303" "$out"
+
+# Other sessions of the same user are not affected by logout
+check "second session of same user survives" 200 "$(printf 'x' | \
+        req -X POST --data-binary @- -H "$LC2H" \
+        "$BASE_URL/storage/$LOGOUT_USER/survives.txt")"
+
+check "logout without session cookie" 403 "$(req -X POST \
+        --data-binary '' "$BASE_URL/api/user/logout")"
+
+rm -f "$BASE_DIR/storage/$LOGOUT_USER/survives.txt" \
+      "$BASE_DIR/storage/$LOGOUT_USER/probe.txt"
+
+# ------------------------------------------------------------------
 # POST requests storing files
 
 check "file POST without authorization" 303 "$(printf 'x' | \

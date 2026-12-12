@@ -362,6 +362,7 @@ void http_request_msg::AuthorizeRequest()
     std::string cookie = ExtractSessionCookie(
             AsString(GetHeaderValue("Cookie")));
 
+    auth_cookie = cookie;
     if (cookie.empty())
         return;
 

@@ -122,3 +122,19 @@ A cookie longer than 32 characters is rejected without a query.
 
 Return value: the login of the user owning the cookie, or "" if there is
 no such cookie (unauthorized request) or on database failure.
+
+## `int srv_db_remove_cookie(const std::string &cookie)`
+
+Parameters:
+- `cookie` — session cookie to invalidate
+
+Description:
+Deletes the (cookie, login) record of the cookie from `user_cookies`,
+ending the session — `srv_db_login_by_cookie()` no longer finds the login
+for it. Removing an unknown or already removed cookie is not an error
+(the delete simply affects no rows): logout is idempotent. Used by the
+/api/user/logout handler, which additionally removes the translation
+from the cookie cache of the worker.
+
+Return value: 0 on success (including nothing to remove), -EINVAL if the
+cookie is empty, -EIO on database failure.

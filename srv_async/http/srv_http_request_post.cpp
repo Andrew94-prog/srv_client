@@ -112,6 +112,27 @@ response_ptr_t http_request_post_msg::ServeUserLoginRequest()
     return resp;
 }
 
+response_ptr_t http_request_post_msg::ServeUserLogoutRequest()
+{
+    if (auth_cookie.empty())
+        return make_http_response(*this, HTTP_STATUS_FORBIDDEN,
+                R"({"error": "no active session"})");
+
+    if (srv_db_remove_cookie(auth_cookie))
+        return make_http_response(*this,
+                HTTP_STATUS_INTERNAL_SERVER_ERROR,
+                R"({"error": "database error"})");
+
+    cookie_login_cache.erase(auth_cookie);
+
+    response_ptr_t resp = make_http_response(*this, HTTP_STATUS_OK);
+    resp->AddHeader("Set-Cookie",
+            SESSION_COOKIE_NAME + "=; Path=/; HttpOnly; Max-Age=0");
+    resp->SetBodyRaw(json{{"status", "logged out"}}.dump());
+
+    return resp;
+}
+
 response_ptr_t http_request_post_msg::ServeFileRequest()
 {
     std::string full_path = SRV_CONFIG.base_dir + path;
@@ -197,11 +218,13 @@ response_ptr_t http_request_post_msg::ServeDirRequest()
 response_ptr_t http_request_post_msg::ServeApiRequest()
 {
     /* Requests to /api/user/ are served without authorization:
-     * they are used for login and creation of new users */
+     * they are used for login, logout and creation of new users */
     if (GetPath() == "/api/user/create")
         return ServeUserCreateRequest();
     if (GetPath() == "/api/user/login")
         return ServeUserLoginRequest();
+    if (GetPath() == "/api/user/logout")
+        return ServeUserLogoutRequest();
 
     return make_http_response(*this, HTTP_STATUS_NOT_IMPLEMENTED,
             "<p>API interface is not implemented yet.</p>\n");
