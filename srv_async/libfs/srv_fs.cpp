@@ -107,3 +107,28 @@ bool is_path_in_user_storage(const string &path, const string &login)
 
     return path == user_dir || path.starts_with(user_dir + "/");
 }
+
+vector<string> list_dir(const string &dpath)
+{
+    error_code ec;
+    vector<string> names;
+
+    if (!filesystem::is_directory(dpath, ec) || ec)
+        return names;
+
+    filesystem::directory_iterator it(dpath, ec);
+    if (ec)
+        return names;
+
+    for (filesystem::directory_iterator end; it != end;
+            it.increment(ec)) {
+        if (ec)
+            break;
+
+        names.push_back(it->path().filename().string());
+        cond_swap_to_main_ctx();
+    }
+
+    sort(names.begin(), names.end());
+    return names;
+}

@@ -39,14 +39,6 @@ std::string http_request_post_msg::MakeCookieHeader(const std::string &cookie)
     return SESSION_COOKIE_NAME + "=" + cookie + "; Path=/; HttpOnly";
 }
 
-/* Target ending with '/' is a request for creation of directory */
-bool http_request_post_msg::TargetIsDirectory(std::string_view target)
-{
-    size_t qmark = target.find('?');
-
-    return target.substr(0, qmark).ends_with('/');
-}
-
 response_ptr_t http_request_post_msg::ServeUserCreateRequest()
 {
     auto [login, password] = ParseLoginPassword(GetBody());

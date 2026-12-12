@@ -158,6 +158,10 @@ protected:
     void AuthorizeRequest();
     bool IsAuthorizedRequest();
 
+    /* Target ending with '/' in path part (without query
+     * string) denotes directory, not file */
+    static bool TargetIsDirectory(std::string_view target);
+
     virtual response_ptr_t ServeMethodRequest();
 };
 
@@ -179,6 +183,7 @@ public:
 
 private:
     response_ptr_t ServeFileRequest();
+    response_ptr_t ServeDirRequest();
     response_ptr_t ServeApiRequest();
 };
 
@@ -190,8 +195,6 @@ protected:
     response_ptr_t ServeFileRequest();
     response_ptr_t ServeDirRequest();
     response_ptr_t ServeApiRequest();
-
-    static bool TargetIsDirectory(std::string_view target);
 
     /* Handlers of requests to /api/user/: creation of new
      * user and login as existing one */

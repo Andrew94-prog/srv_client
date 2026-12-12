@@ -9,10 +9,11 @@ is in `srv_fs.cpp` (uses `std::filesystem` and file streams).
 
 Interface of the file-system helper library, used by the http layer when
 serving static files (HEAD/GET), handling uploads (POST/PUT), deletions
-(DELETE), creating directories of new users and checking that a request
-path belongs to the personal storage of a user. All functions operate on
-absolute paths (or normalized request paths for the storage check) —
-callers build them as `SRV_CONFIG.base_dir` + request path.
+(DELETE), creating directories of new users, checking that a request
+path belongs to the personal storage of a user and listing directories
+(GET directory listings). All functions operate on absolute paths (or
+normalized request paths for the storage check) — callers build them as
+`SRV_CONFIG.base_dir` + request path.
 
 ## `bool dir_access_ok(const std::string &dpath)`
 
@@ -128,3 +129,23 @@ prefix (e.g. "alice" and "alice2"). Used by the http method classes in
 their write and read access checks.
 
 Return value: true if the path is the user's own directory or inside it.
+
+## `std::vector<std::string> list_dir(const std::string &dpath)`
+
+Parameters:
+- `dpath` — absolute path of the directory to list
+
+Description:
+Collects the names of all entries (files and subdirectories) of the
+directory with `std::filesystem::directory_iterator`, using the error
+code overloads of construction and increment (no exceptions — a
+concurrent removal of the directory ends the iteration early instead of
+terminating the worker). After each entry `cond_swap_to_main_ctx()` is
+called, so listing of a huge directory cooperates with the scheduler
+like the chunked file reading/writing does. The result is sorted by
+name, giving a stable order for the html listing page. Used by the GET
+directory listing of the http layer; the caller distinguishes files and
+subdirectories with `file_access_ok()` / `dir_access_ok()`.
+
+Return value: sorted entry names, or an empty vector if the path is not
+an accessible directory (the caller checks the directory first).

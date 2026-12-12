@@ -382,3 +382,13 @@ bool http_request_msg::IsAuthorizedRequest()
 {
     return !auth_login.empty();
 }
+
+/* Target ending with '/' in path part (without query string)
+ * denotes directory, not file. Used by method classes to
+ * dispatch requests for directories */
+bool http_request_msg::TargetIsDirectory(std::string_view target)
+{
+    size_t qmark = target.find('?');
+
+    return target.substr(0, qmark).ends_with('/');
+}

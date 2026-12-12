@@ -9,8 +9,8 @@ Running:
 
 - `make` / `make test` — all suites (via `run_tests.sh`, which starts
   its own server instance on port 18080)
-- `make file_methods`, `make post_request`, `make storage_restrict`,
-  `make large_bodies` — one suite
+- `make file_methods`, `make post_request`, `make dir_listing`,
+  `make storage_restrict`, `make large_bodies` — one suite
 - `./test_*.sh` — a single suite by hand against the development
   server on `http://127.0.0.1:8080` (base dir defaults to `../../public`)
 
@@ -61,6 +61,19 @@ Files:
   yields 409, a query string in the target does not break the
   directory detection, and a file can be stored inside the created
   directories afterwards
+- `test_dir_listing.sh` — tests of getting the list of files and
+  directories in own /storage/ via GET requests with trailing '/' in
+  the target: the listing is an html page (Content-Type text/html)
+  with a reference per entry — subdirectories with trailing '/' for
+  the recursive listing (following such a reference lists the
+  subdirectory), files with a plain reference (following it downloads
+  the file: "Content-Disposition: attachment" and the file content);
+  the own storage root and empty directories are listed too (empty
+  one without entries); errors and access control: missing directory
+  and a file target with trailing '/' yield 404, unauthorized requests
+  are redirected (303), the storage of another user yields 403,
+  directories outside /storage/ are not listed (404) and HEAD requests
+  do not list (404)
 - `test_storage_restrict.sh` — modification policy on behalf of an
   authorized user: writes allowed inside the own /storage/<login>/
   directory, unauthorized requests redirected (303) and storing nothing,

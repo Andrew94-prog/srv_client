@@ -31,6 +31,38 @@ response_ptr_t http_request_get_msg::ServeFileRequest()
     return resp;
 }
 
+response_ptr_t http_request_get_msg::ServeDirRequest()
+{
+    std::string full_path = SRV_CONFIG.base_dir + path;
+
+    if (!dir_access_ok(full_path))
+        return make_http_response(*this, HTTP_STATUS_NOT_FOUND,
+                "<p>Requested directory does not exist.</p>\n");
+
+    std::ostringstream out;
+
+    out << "<h1>Contents of " << path << "</h1>\n<ul>\n";
+
+    for (const std::string &name : list_dir(full_path)) {
+        if (dir_access_ok(full_path + '/' + name))
+            out << "<li><a href=\"" << path << '/' << name
+                << "/\">" << name << "/</a></li>\n";
+        else
+            out << "<li><a href=\"" << path << '/' << name
+                << "\">" << name << "</a></li>\n";
+    }
+    out << "</ul>\n";
+
+    response_ptr_t resp = make_http_response(*this, HTTP_STATUS_OK);
+
+    resp->SetBody(out.str());
+    /* Guessed by extension content type does not fit the
+     * listing page of directory without extension */
+    resp->AddHeader("Content-Type", MIME_TYPES.at(".html"));
+
+    return resp;
+}
+
 response_ptr_t http_request_get_msg::ServeApiRequest()
 {
     response_ptr_t resp = http_request_head_msg::ServeApiRequest();
@@ -69,6 +101,9 @@ response_ptr_t http_request_get_msg::ServeMethodRequest()
             return make_http_response(*this, HTTP_STATUS_FORBIDDEN,
                 "<p>Reading in /storage/ is allowed only inside"
                 " own directory.</p>\n");
+
+        if (TargetIsDirectory(target))
+            return ServeDirRequest();
     }
 
     return ServeFileRequest();

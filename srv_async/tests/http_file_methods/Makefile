@@ -13,10 +13,13 @@ file_methods:
 post_request:
 	./run_tests.sh test_post_request.sh
 
+dir_listing:
+	./run_tests.sh test_dir_listing.sh
+
 storage_restrict:
 	./run_tests.sh test_storage_restrict.sh
 
 large_bodies:
 	./run_tests.sh test_large_bodies.sh
 
-.PHONY: test file_methods post_request storage_restrict large_bodies
+.PHONY: test file_methods post_request dir_listing storage_restrict large_bodies

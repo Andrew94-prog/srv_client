@@ -221,8 +221,9 @@ parameters), the `Host` header value, the error code and the result of the
 authorization check. Also implements the registry of supported http methods
 (`methods_info`) used by the static factory `Create()` and by
 `MethodHasBody()`, the authorization helpers `ExtractSessionCookie()` /
-`AuthorizeRequest()` / `IsAuthorizedRequest()` and the static cache of
-cookie to login translations used by `AuthorizeRequest()`.
+`AuthorizeRequest()` / `IsAuthorizedRequest()`, the target form check
+`TargetIsDirectory()` and the static cache of cookie to login translations
+used by `AuthorizeRequest()`.
 
 Nested types: `query_t` (one decoded key/value parameter),
 `query_iterator_t`, and `method_info_t` — per-method description with a
@@ -611,6 +612,22 @@ between serving and the redirect to the authorization page.
 
 Return value: true if the request has a valid session cookie.
 
+### `static bool TargetIsDirectory(std::string_view target)` — protected, static
+
+Parameters:
+- `target` — raw request target from the request line
+
+Description:
+Tells the target form: a target ending with "/" in its path part (the
+part before the query string) denotes a directory, anything else a file.
+The parsed `path` member cannot be used for this — normalization drops
+empty segments, so trailing slashes are lost during parsing and the raw
+target is checked instead. Used by POST to dispatch between directory
+and file creation, by PUT to reject directory targets and by GET to
+dispatch the listing of a directory of the own storage.
+
+Return value: true if the target path part ends with "/".
+
 ### `virtual response_ptr_t ServeMethodRequest()` — protected, virtual
 
 Parameters:
@@ -677,7 +694,8 @@ Return value: 501 response.
 ## class http_request_get_msg : public http_request_head_msg
 
 Class of GET requests: the same routing as HEAD (inherited and reused), but
-responses carry a body — the file content or the plug page text.
+responses carry a body — the file content, the directory listing page or
+the plug page text.
 
 ### `response_ptr_t ServeMethodRequest()` — public, override
 
@@ -692,9 +710,10 @@ host: the path "/" is extended to "/index.html", "/api/" paths go to
 `ServeApiRequest()`. For paths inside "/storage/" the request must be
 authorized and the path must belong to the user's own directory (303
 redirect to "/authorization.html" for unauthorized requests, 403 outside
-the own directory), the rest goes to `ServeFileRequest()` — so everything
-outside "/storage" (the site pages, "/static") is readable without
-authorization.
+the own directory); a target ending with "/" inside the own storage goes
+to `ServeDirRequest()` — the listing of the directory, the rest goes to
+`ServeFileRequest()` — so everything outside "/storage" (the site pages,
+"/static") is readable without authorization.
 
 Return value: response with body for the GET request.
 
@@ -712,6 +731,29 @@ attachment" with the request path as filename, forcing a download. On
 failure sets an error text body instead.
 
 Return value: response with the file content as body.
+
+### `response_ptr_t ServeDirRequest()` — private
+
+Parameters:
+- none (operates on the parsed request path)
+
+Description:
+Builds the listing page of a directory of the user's own storage (an 'ls'
+style list): for every entry returned by `list_dir()` (libfs, sorted
+names) one reference is added — a subdirectory gets a reference ending
+with "/" pointing at itself, so following it requests the listing of the
+subdirectory recursively, and a file gets a plain reference pointing at
+itself, which downloads the file (the storage file serving adds
+"Content-Disposition: attachment"). The entries are wrapped into an html
+list and installed with `SetBody()` (embedding into the standard html
+page); the "Content-Type" header is replaced with "text/html" — the type
+guessed from the request path does not fit a listing of a directory
+without extension. A missing directory yields 404. Called only after the
+storage authorization checks, so only the own directories can be listed;
+HEAD requests do not list (they have no body and fall through to the file
+serving, which answers 404 for directories).
+
+Return value: response with the listing page as body (200 or 404).
 
 ### `response_ptr_t ServeApiRequest()` — private
 
@@ -791,21 +833,6 @@ the request path and whether the directory was created or already existed
 (the call is idempotent, like mkdir -p).
 
 Return value: ready response (200, 409 or 500).
-
-### `static bool TargetIsDirectory(std::string_view target)` — protected, static
-
-Parameters:
-- `target` — raw request target from the request line
-
-Description:
-Tells the target form: a target ending with "/" in its path part (the
-part before the query string) denotes a directory, anything else a file.
-The parsed `path` member cannot be used for this — normalization drops
-empty segments, so trailing slashes are lost during parsing and the raw
-target is checked instead. Used by POST to dispatch between directory
-and file creation, and by PUT to reject directory targets.
-
-Return value: true if the target path part ends with "/".
 
 ### `response_ptr_t ServeApiRequest()` — protected
 
