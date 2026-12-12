@@ -199,10 +199,12 @@ protected:
     response_ptr_t ServeApiRequest();
 
     /* Handlers of requests to /api/user/: creation of new
-     * user, login as existing one and logout */
+     * user, login as existing one and logout. Handler of
+     * requests to /api/control/ */
     response_ptr_t ServeUserCreateRequest();
     response_ptr_t ServeUserLoginRequest();
     response_ptr_t ServeUserLogoutRequest();
+    response_ptr_t ServeControlRequest();
 
     std::pair<std::string, std::string> ParseLoginPassword(const std::string &body);
     std::string MakeCookieHeader(const std::string &cookie);

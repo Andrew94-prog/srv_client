@@ -133,6 +133,13 @@ response_ptr_t http_request_post_msg::ServeUserLogoutRequest()
     return resp;
 }
 
+response_ptr_t http_request_post_msg::ServeControlRequest()
+{
+    return make_http_response(*this, HTTP_STATUS_NOT_IMPLEMENTED,
+            "<p>Handling of /api/control requests is not implemented"
+            " yet.</p>\n");
+}
+
 response_ptr_t http_request_post_msg::ServeFileRequest()
 {
     std::string full_path = SRV_CONFIG.base_dir + path;
@@ -217,14 +224,15 @@ response_ptr_t http_request_post_msg::ServeDirRequest()
 
 response_ptr_t http_request_post_msg::ServeApiRequest()
 {
-    /* Requests to /api/user/ are served without authorization:
-     * they are used for login, logout and creation of new users */
     if (GetPath() == "/api/user/create")
         return ServeUserCreateRequest();
     if (GetPath() == "/api/user/login")
         return ServeUserLoginRequest();
     if (GetPath() == "/api/user/logout")
         return ServeUserLogoutRequest();
+    if (GetPath() == "/api/control" ||
+            GetPath().starts_with("/api/control/"))
+        return ServeControlRequest();
 
     return make_http_response(*this, HTTP_STATUS_NOT_IMPLEMENTED,
             "<p>API interface is not implemented yet.</p>\n");

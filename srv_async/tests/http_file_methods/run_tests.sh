@@ -101,7 +101,7 @@ export BASE_URL HOST_NAME SRV_PID NUM_WORKERS
 export BASE_DIR="$RUN_DIR/public"
 
 SUITES="${*:-test_file_methods.sh test_post_request.sh \
-test_dir_listing.sh test_storage_restrict.sh \
+test_dir_listing.sh test_api_control.sh test_storage_restrict.sh \
 test_large_bodies.sh}"
 
 for suite in $SUITES; do

@@ -10,7 +10,8 @@ Running:
 - `make` / `make test` — all suites (via `run_tests.sh`, which starts
   its own server instance on port 18080)
 - `make file_methods`, `make post_request`, `make dir_listing`,
-  `make storage_restrict`, `make large_bodies` — one suite
+  `make api_control`, `make storage_restrict`, `make large_bodies` —
+  one suite
 - `./test_*.sh` — a single suite by hand against the development
   server on `http://127.0.0.1:8080` (base dir defaults to `../../public`)
 
@@ -49,7 +50,8 @@ Files:
   out-of-bounds fix) and two requests on one keep-alive connection
 - `test_post_request.sh` — tests of POST requests only: /api/user/
   handling (user creation 201 with Set-Cookie, login 200, wrong
-  password 403, broken json 400, unknown endpoint 501), logout of the
+  password 403, broken json 400, unknown endpoint 501; the /api/control
+  plug is covered by test_api_control.sh), logout of the
   current session via /api/user/logout (200 with a "Set-Cookie" header
   that clears the cookie on the client with Max-Age=0 and a json body;
   the request with the logged out cookie on the same connection is
@@ -80,6 +82,15 @@ Files:
   are redirected (303), the storage of another user yields 403,
   directories outside /storage/ are not listed (404) and HEAD requests
   do not list (404)
+- `test_api_control.sh` — tests of the /api/control plug in POST
+  requests: the plug replies 501 "Not Implemented" with a body naming
+  the /api/control requests and is available for unauthorized requests
+  and for authorized users alike; it covers the target itself, targets
+  with trailing '/', sub-paths and query strings; a sibling path
+  sharing the prefix (/api/controlfoo) gets the generic api response,
+  not the plug; other methods follow their own routing: GET/HEAD yield
+  501, unauthorized PUT/DELETE are redirected (303), authorized ones
+  yield 501
 - `test_storage_restrict.sh` — modification policy on behalf of an
   authorized user: writes allowed inside the own /storage/<login>/
   directory, unauthorized requests redirected (303) and storing nothing,

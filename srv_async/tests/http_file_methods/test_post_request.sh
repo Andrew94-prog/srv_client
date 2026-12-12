@@ -51,6 +51,8 @@ check "api user create with broken json" 400 "$(curl -s -o /dev/null \
 check "api unknown endpoint" 501 "$(req -X POST --data-binary '' \
         "$BASE_URL/api/user/unknown")"
 
+# The /api/control plug is covered by test_api_control.sh
+
 # ------------------------------------------------------------------
 # POST /api/user/logout: invalidation of current session cookie
 # in database and in cache

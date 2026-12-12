@@ -778,10 +778,11 @@ Return value: 501 response with explanatory body.
 
 Class of POST requests: handling of "/api/user/" requests (creation of new
 users, login as existing ones and logout of the current session, all
-without authorization), storing of the received body in the file with the
-path of the request target and creation of directories for targets ending
-with "/". Also the base class for `http_request_put_msg`, which reuses the
-same routing and differs only in response status codes.
+without authorization), the "/api/control" plug and storing of the
+received body in the file with the path of the request target and
+creation of directories for targets ending with "/". Also the base class
+for `http_request_put_msg`, which reuses the same routing and differs only
+in response status codes.
 
 ### `response_ptr_t ServeMethodRequest()` — public, override
 
@@ -849,8 +850,9 @@ Parameters:
 Description:
 Dispatch of api requests: "/api/user/create" goes to
 `ServeUserCreateRequest()`, "/api/user/login" to `ServeUserLoginRequest()`,
-"/api/user/logout" to `ServeUserLogoutRequest()`, any other "/api/" path
-returns 501 "Not Implemented". Future api handlers will be dispatched
+"/api/user/logout" to `ServeUserLogoutRequest()`, "/api/control" and
+everything under it goes to `ServeControlRequest()`, any other "/api/"
+path returns 501 "Not Implemented". Future api handlers will be dispatched
 here.
 
 Return value: response of the api handler or 501 response.
@@ -914,6 +916,22 @@ is 200 with a "Set-Cookie" header carrying an empty cookie value with
 cookies of the same user stay valid.
 
 Return value: ready response (200, 403 or 500).
+
+### `response_ptr_t ServeControlRequest()` — protected
+
+Parameters:
+- none
+
+Description:
+Plug handler for requests to the "/api/control" part (the target itself
+and all paths under it): always returns 501 "Not Implemented" with a body
+naming the /api/control requests — the control interface of the server
+will be implemented in a future version. Like the user api handlers, it
+is dispatched before the authorization checks of `ServeMethodRequest()`,
+so the plug is available for unauthorized requests. Future control
+handlers will be dispatched here.
+
+Return value: 501 response.
 
 ### `std::pair<std::string, std::string> ParseLoginPassword(const std::string &body)` — protected
 
