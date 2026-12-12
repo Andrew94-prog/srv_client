@@ -74,6 +74,12 @@ response_ptr_t http_request_put_msg::ServeMethodRequest()
      * inside own /storage/ directory */
     if (GetPath().starts_with("/storage/") &&
             is_path_in_user_storage(path, auth_login)) {
+        if (TargetIsDirectory(target))
+            return make_http_response(*this,
+                    HTTP_STATUS_CONFLICT,
+                    "<p>Directories are created by POST requests"
+                    " with trailing '/' in target.</p>\n");
+
         return ServeFileRequest();
     } else {
         return make_http_response(*this, HTTP_STATUS_FORBIDDEN,

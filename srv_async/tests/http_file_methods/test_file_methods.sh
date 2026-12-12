@@ -65,6 +65,12 @@ case "$body" in
 esac
 check "POST replace reports replacement" "yes" "$post_replace"
 
+# PUT with trailing '/' can not store file instead of
+# directory: directories are created by POST requests
+# (covered by test_post_request.sh)
+check "PUT with trailing slash" 409 "$(printf 'x' | \
+        req -X PUT --data-binary @- -H "$COOKIE" "$STORE/putdir/")"
+
 # GET/HEAD of stored file
 get_body=$(curl -s -H "Host: $HOST_NAME" -H "$COOKIE" "$STORE/t1.txt")
 case "$get_body" in

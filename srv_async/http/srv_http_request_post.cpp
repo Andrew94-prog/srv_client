@@ -39,6 +39,14 @@ std::string http_request_post_msg::MakeCookieHeader(const std::string &cookie)
     return SESSION_COOKIE_NAME + "=" + cookie + "; Path=/; HttpOnly";
 }
 
+/* Target ending with '/' is a request for creation of directory */
+bool http_request_post_msg::TargetIsDirectory(std::string_view target)
+{
+    size_t qmark = target.find('?');
+
+    return target.substr(0, qmark).ends_with('/');
+}
+
 response_ptr_t http_request_post_msg::ServeUserCreateRequest()
 {
     auto [login, password] = ParseLoginPassword(GetBody());
@@ -145,6 +153,55 @@ response_ptr_t http_request_post_msg::ServeFileRequest()
             std::to_string(GetBodySize()) + " bytes stored.</p>\n");
 }
 
+response_ptr_t http_request_post_msg::ServeDirRequest()
+{
+    std::string full_path = SRV_CONFIG.base_dir + path;
+
+    /* All missing directories of target path are created step
+     * by step, from the top of the path to the target.
+     * Already existing directories are skipped */
+    bool dir_existed = dir_access_ok(full_path);
+    std::string cur_dir(SRV_CONFIG.base_dir);
+    size_t pos = 1;
+
+    while (pos <= path.size()) {
+        size_t next = path.find('/', pos);
+        std::string_view seg(path.data() + pos,
+                (next == std::string_view::npos ?
+                path.size() : next) - pos);
+
+        if (!seg.empty()) {
+            cur_dir += '/';
+            cur_dir.append(seg);
+
+            /* Regular file in the middle of the path can
+             * not be a directory */
+            if (file_access_ok(cur_dir))
+                return make_http_response(*this,
+                        HTTP_STATUS_CONFLICT,
+                        "<p>Requested path is occupied"
+                        " by a file.</p>\n");
+
+            if (create_dir(cur_dir)) {
+                LOG(LOG_ERROR, "could not create directory %s\n",
+                        cur_dir.c_str());
+                return make_http_response(*this,
+                        HTTP_STATUS_INTERNAL_SERVER_ERROR,
+                        "<p>Error while creating directory.</p>\n");
+            }
+        }
+
+        if (next == std::string_view::npos)
+            break;
+        pos = next + 1;
+    }
+
+    return make_http_response(*this, HTTP_STATUS_OK,
+            "<p>Directory " + path +
+            (dir_existed ? " already exists." : " created.") +
+            "</p>\n");
+}
+
 response_ptr_t http_request_post_msg::ServeApiRequest()
 {
     /* Requests to /api/user/ are served without authorization:
@@ -175,6 +232,9 @@ response_ptr_t http_request_post_msg::ServeMethodRequest()
      * inside own /storage/ directory */
     if (GetPath().starts_with("/storage/") &&
             is_path_in_user_storage(path, auth_login)) {
+        if (TargetIsDirectory(target))
+            return ServeDirRequest();
+
         return ServeFileRequest();
     } else {
         return make_http_response(*this, HTTP_STATUS_FORBIDDEN,

@@ -41,6 +41,8 @@ check "PUT without authorization redirects" 303 "$(printf 'x' | \
         "$BASE_URL/storage/someone/f.txt")"
 check "DELETE without authorization redirects" 303 \
         "$(req -X DELETE "$BASE_URL/storage/someone/f.txt")"
+check "POST dir without authorization redirects" 303 "$(req -X POST \
+        --data-binary '' "$BASE_URL/storage/someone/dir/")"
 
 # ------------------------------------------------------------------
 # Creation of new users
@@ -145,6 +147,8 @@ check "bob cannot replace alice file" 403 "$(printf 'x' | \
         "$BASE_URL/storage/$ALICE/secret.txt")"
 check "bob cannot delete alice file" 403 "$(req -X DELETE -H "$BC" \
         "$BASE_URL/storage/$ALICE/secret.txt")"
+check "bob cannot create dir in alice storage" 403 "$(req -X POST \
+        --data-binary '' -H "$BC" "$BASE_URL/storage/$ALICE/dir/")"
 check "alice cannot write to other user dir" 403 "$(printf 'x' | \
         req -X PUT --data-binary @- -H "$AC" \
         "$BASE_URL/storage/$BOB/file.txt")"

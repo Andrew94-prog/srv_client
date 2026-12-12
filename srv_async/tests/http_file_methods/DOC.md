@@ -9,8 +9,8 @@ Running:
 
 - `make` / `make test` — all suites (via `run_tests.sh`, which starts
   its own server instance on port 18080)
-- `make file_methods`, `make storage_restrict`, `make large_bodies` —
-  one suite
+- `make file_methods`, `make post_request`, `make storage_restrict`,
+  `make large_bodies` — one suite
 - `./test_*.sh` — a single suite by hand against the development
   server on `http://127.0.0.1:8080` (base dir defaults to `../../public`)
 
@@ -36,16 +36,31 @@ Files:
   user (created via the api at the start): GET/HEAD reading of
   pre-existing files (200/404), unauthorized requests in /storage/
   redirected (303), PUT create/replace (201 with `Location` header and
-  reason-phrase check / 204) with content verification on disk, POST
-  create/replace (200, the body must report created or replaced),
-  DELETE (204, repeated 404), error paths inside the own directory
-  (409 for directory target and missing parent directory, 404 for
-  directory deletion), routing (api GET yields 501 with reason phrase,
-  anonymous PUT/DELETE to /api/ are redirected 303 since writing methods
-  require authorization before the api routing, authorized ones yield
-  501; 403 for a foreign `Host` with reason phrase — also regression
-  tests for the `HTTP_STATUS_TEXT` out-of-bounds fix) and two requests
-  on one keep-alive connection
+  reason-phrase check / 204) with content verification on disk, PUT with
+  trailing '/' rejected with 409 (directories are created by POST
+  requests), POST create/replace (200, the body must report created or
+  replaced), DELETE (204, repeated 404), error paths inside the own
+  directory (409 for directory target and missing parent directory,
+  404 for directory deletion), routing (api GET yields 501 with reason
+  phrase, anonymous PUT/DELETE to /api/ are redirected 303 since
+  writing methods require authorization before the api routing,
+  authorized ones yield 501; 403 for a foreign `Host` with reason
+  phrase — also regression tests for the `HTTP_STATUS_TEXT`
+  out-of-bounds fix) and two requests on one keep-alive connection
+- `test_post_request.sh` — tests of POST requests only: /api/user/
+  handling (user creation 201 with Set-Cookie, login 200, wrong
+  password 403, broken json 400, unknown endpoint 501), storing of
+  files (created/replaced reporting with content verification on disk;
+  unauthorized 303, other users' storage and paths outside /storage
+  403) and creation of directories for targets ending with '/' — the
+  main focus: all missing directories of a deep path are created step
+  by step and verified on disk one by one, a partially existing path
+  adds only the missing parts while the existing ones stay untouched,
+  repeated request reports "already exists" (as does the own storage
+  root), a regular file at the target or in the middle of the path
+  yields 409, a query string in the target does not break the
+  directory detection, and a file can be stored inside the created
+  directories afterwards
 - `test_storage_restrict.sh` — modification policy on behalf of an
   authorized user: writes allowed inside the own /storage/<login>/
   directory, unauthorized requests redirected (303) and storing nothing,

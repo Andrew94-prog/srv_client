@@ -728,10 +728,11 @@ Return value: 501 response with explanatory body.
 ## class http_request_post_msg : public http_request_msg
 
 Class of POST requests: handling of "/api/user/" requests (creation of new
-users and login as existing ones, both without authorization) and storing
-of the received body in the file with the path of the request target.
-Also the base class for `http_request_put_msg`, which reuses the same
-routing and differs only in response status codes.
+users and login as existing ones, both without authorization), storing of
+the received body in the file with the path of the request target and
+creation of directories for targets ending with "/". Also the base class
+for `http_request_put_msg`, which reuses the same routing and differs only
+in response status codes.
 
 ### `response_ptr_t ServeMethodRequest()` — public, override
 
@@ -746,7 +747,9 @@ creation must work for unauthorized clients). All other paths require
 authorization: without a valid session cookie the request is redirected to
 "/authorization.html" (303); an authorized user may write only inside its
 own "/storage/<login>/" directory — everything else (including "/" and
-"/static/") yields 403. Requests that pass go to `ServeFileRequest()`.
+"/static/") yields 403. Requests that pass are dispatched by the target
+form: a target ending with "/" goes to `ServeDirRequest()`, the rest to
+`ServeFileRequest()`.
 
 Return value: response for the POST request (403 / 303 / 409 / 500 / 200
 or the result of the api handlers).
@@ -768,6 +771,41 @@ yielding to the scheduler); a write failure yields 500. On success returns
 or replaced and the number of stored bytes.
 
 Return value: ready response (200, 409 or 500).
+
+### `response_ptr_t ServeDirRequest()` — protected
+
+Parameters:
+- none (operates on the parsed request path; the body is ignored)
+
+Description:
+Creates the directory requested by a target ending with "/". All missing
+directories of the path are created step by step, from the top of the path
+down to the target: for each segment of the normalized path the growing
+directory path is checked and, when missing, created with `create_dir()`
+(libfs) — already existing directories are skipped, so a request for
+"/storage/<login>/path1/path2/path3/" with existing path1 creates path2
+and then path3. A regular file occupying any segment of the path
+(including the target itself) yields 409 "Conflict"; a failure of
+`create_dir()` yields 500. On success returns 200 with a body reporting
+the request path and whether the directory was created or already existed
+(the call is idempotent, like mkdir -p).
+
+Return value: ready response (200, 409 or 500).
+
+### `static bool TargetIsDirectory(std::string_view target)` — protected, static
+
+Parameters:
+- `target` — raw request target from the request line
+
+Description:
+Tells the target form: a target ending with "/" in its path part (the
+part before the query string) denotes a directory, anything else a file.
+The parsed `path` member cannot be used for this — normalization drops
+empty segments, so trailing slashes are lost during parsing and the raw
+target is checked instead. Used by POST to dispatch between directory
+and file creation, and by PUT to reject directory targets.
+
+Return value: true if the target path part ends with "/".
 
 ### `response_ptr_t ServeApiRequest()` — protected
 
@@ -868,7 +906,9 @@ regardless of the path. An authorized user may write only inside its own
 "/storage/<login>/" directory — everything else (including "/" and
 "/static/") yields 403; "/api/" paths of an authorized user go to the PUT
 version of `ServeApiRequest()` (501, since api requests are served only by
-POST). Requests that pass go to the PUT version of `ServeFileRequest()`.
+POST). Targets ending with "/" are rejected with 409: they denote
+directories, which are created by POST requests, not by PUT. Requests
+that pass go to the PUT version of `ServeFileRequest()`.
 
 Return value: response for the PUT request (403 / 303 / 501 / 409 / 500 /
 201 / 204).

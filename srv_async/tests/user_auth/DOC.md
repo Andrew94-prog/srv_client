@@ -43,10 +43,13 @@ Files:
     password yields 200, every login generates a new cookie
     while old cookies stay valid
   - isolation: alice can write and read only inside her own directory,
-    bob cannot read, replace or delete her files, alice cannot write
-    into bob's directory; authorized users cannot write outside
-    /storage/ (/, /index.html, /static, /files → 403) but keep read
-    access there
+    bob cannot read, replace or delete her files and cannot create
+    directories in her storage, alice cannot write into bob's directory;
+    authorized users cannot write outside /storage/ (/, /index.html,
+    /static, /files → 403) but keep read access there. Creation of
+    directories via POST targets with trailing '/' follows the same
+    rules: unauthorized requests are redirected (303), other users'
+    storage is forbidden (403)
 
 Note: users created by the tests remain in the database (there is no
 user removal api) — unique logins per run avoid collisions. MySQL must
