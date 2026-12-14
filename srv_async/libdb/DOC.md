@@ -23,7 +23,10 @@ Declared global variable:
 Tables created by `open_srv_db()` (both `CREATE TABLE IF NOT EXISTS`):
 - `users` — one record per user: `login` (VARCHAR(64), primary key — the
   fast-access key), `salt` (CHAR(32), random hex), `password_hash`
-  (CHAR(64), salted sha-256 of the password in hex), `created_at`
+  (CHAR(64), salted sha-256 of the password in hex), `valid` (BOOLEAN,
+  false until all operations of user creation on the server succeeded —
+  invalid users can not login and their cookies do not authorize), 
+  `created_at`
 - `user_cookies` — session cookies: `cookie` (CHAR(32), primary key —
   fast search of the login by cookie), `login`, `created_at`, index on
   `login` (fast search of all cookies belonging to one user)
@@ -46,7 +49,10 @@ using `SRV_CONFIG` settings: `db_socket` as the endpoint, `db_user` /
 "USE <db_name>" (exists), "SHOW TABLES" (read access) and a create/insert/
 drop cycle on a temporary table (modification access) — without touching
 existing data — and creates the `users` / `user_cookies` tables if they do
-not exist yet. An sql::SQLException is caught here: it is logged with the
+not exist yet. For a `users` table created before the `valid` field the
+column is added by `ALTER TABLE ... ADD COLUMN` — the "duplicate column"
+mysql error 1060 of a repeated migration is ignored. An sql::SQLException
+is caught here: it is logged with the
 mysql error code and SQLState, `db_conn` is reset and an error is returned
 (the caller terminates the worker). Called once at the start of
 `handle_connections_routine()` in every worker.
@@ -64,7 +70,10 @@ Parameters:
 Description:
 Creates a new user: validates login and password (see below), generates a
 random 16-byte salt as hex string, computes the salted sha-256 hash of the
-password via mysql and inserts the record into `users`. The insert of a
+password via mysql and inserts the record into `users` with `valid` set to
+false — the user can not login until `srv_db_validate_user()` marks the
+record valid after all other operations of user creation succeeded. The
+insert of a
 login that already exists fails with mysql error 1062 (duplicate primary
 key), which is reported as -EEXIST. The session cookie is generated
 separately by the caller via `srv_db_create_cookie()`, and the directory
@@ -76,6 +85,23 @@ Login validation: latin letters, digits, '_' and '-', 1-64 characters
 Return value: 0 on success, -EINVAL if login or password is invalid,
 -EEXIST if the login is already taken, -EIO on database failure.
 
+## `int srv_db_validate_user(const std::string &login)`
+
+Parameters:
+- `login` — login of the user to validate
+
+Description:
+Second phase of user creation: sets `valid` of the user record to true with
+a prepared `UPDATE`, completing the creation — from this moment the user
+can login and existing cookies of the user authorize. Called by the http
+layer after all operations of creating the new user on the server
+succeeded (the record insert and the personal directory); a user whose
+creation was interrupted in between stays invalid and has no access. An
+update that matches no row (login not found) is reported as -ENOENT.
+
+Return value: 0 on success, -EINVAL if the login is invalid, -ENOENT if
+there is no such user, -EIO on database failure.
+
 ## `int srv_db_check_user_password(const std::string &login, const std::string &password)`
 
 Parameters:
@@ -83,16 +109,18 @@ Parameters:
 - `password` — plain password entered by the user
 
 Description:
-Authorization check of an existing user: fetches `salt` and
-`password_hash` of the login from `users` with a prepared statement,
-computes the hash of the entered password with the same salt and compares
-the two hashes. Callers do not distinguish "no such user" from "wrong
-password" in responses (both yield 403), the separation exists only for
-logging.
+Authorization check of an existing user: fetches `salt`,
+`password_hash` and `valid` of the login from `users` with a prepared
+statement, computes the hash of the entered password with the same salt
+and compares the two hashes. The check succeeds only if the password
+matches and the user is valid (`valid` is true — set by
+`srv_db_validate_user()` after user creation completed). Callers do not
+distinguish "no such user", "wrong password" and "invalid user" in
+responses (all yield 403), the separation exists only for logging.
 
-Return value: 0 if the password matches, -ENOENT if the login is not
-found, -EACCES if the password does not match or input is invalid,
--EIO on database failure.
+Return value: 0 if the password matches and the user is valid, -ENOENT if
+the login is not found, -EACCES if the password does not match, the user
+is invalid or input is invalid, -EIO on database failure.
 
 ## `std::string srv_db_create_cookie(const std::string &login)`
 
@@ -115,13 +143,16 @@ Parameters:
 - `cookie` — session cookie from the Cookie header of a request
 
 Description:
-Fast lookup of the login matching the cookie: a prepared select by the
-primary key of `user_cookies`. Used by the http layer on every request
-that requires authorization (`http_request_msg::GetAuthorizedLogin()`).
+Fast lookup of the login matching the cookie: a prepared select joining
+`user_cookies` (by its primary key) with `users`, returning the login only
+when the user is valid (`valid` is true) — a cookie of an invalid user
+does not authorize. Used by the http layer on every request that requires
+authorization (`http_request_msg::AuthorizeRequest()`).
 A cookie longer than 32 characters is rejected without a query.
 
-Return value: the login of the user owning the cookie, or "" if there is
-no such cookie (unauthorized request) or on database failure.
+Return value: the login of the valid user owning the cookie, or "" if
+there is no such cookie, the user is invalid (unauthorized request) or on
+database failure.
 
 ## `int srv_db_remove_cookie(const std::string &cookie)`
 

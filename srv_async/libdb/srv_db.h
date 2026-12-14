@@ -53,6 +53,13 @@ int srv_db_check_user_password(const std::string &login,
  * Returns cookie as string or "" on failure */
 std::string srv_db_create_cookie(const std::string &login);
 
+/* Set 'valid' field of user to true: user can login and
+ * authorize only after all operations of user creation on
+ * server succeeded. Returns 0 on success, -EINVAL if login
+ * is invalid, -ENOENT if there is no such user, -EIO on
+ * database failure */
+int srv_db_validate_user(const std::string &login);
+
 /* Get login of user matching the cookie.
  * Returns login or "" if there is no such cookie */
 std::string srv_db_login_by_cookie(const std::string &cookie);

@@ -1,8 +1,9 @@
-# Tests of POST requests: handling of /api/user/ requests (creation
-# of new users, login), storing of files in own /storage/ directory
-# and creation of directories for targets ending with '/'. Server
-# must create all missing directories of the path step by step,
-# already existing directories are skipped
+# Tests of POST requests: storing of files in own /storage/
+# directory and creation of directories for targets ending
+# with '/'. Server must create all missing directories of the
+# path step by step, already existing directories are skipped.
+# The /api/user/ operations are covered by test_api_user.sh,
+# the /api/control plug by test_api_control.sh
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 . "$SCRIPT_DIR/common.sh"
@@ -23,90 +24,13 @@ STORE="$BASE_URL/storage/$USER_LOGIN"
 STORE_DIR="$BASE_DIR/storage/$USER_LOGIN"
 
 # ------------------------------------------------------------------
-# POST requests to /api/user/
+# POST requests to unknown /api/ paths
 
-API_USER=$(unique_login)
-resp=$(curl -s -i -m 10 -X POST -H "Host: $HOST_NAME" \
-        -d "{\"login\": \"$API_USER\", \"password\": \"api_pw\"}" \
-        "$BASE_URL/api/user/create")
-check "api user create status line" "HTTP/1.1 201 Created" \
-        "$(echo "$resp" | head -1 | tr -d '\r')"
-API_COOKIE=$(echo "$resp" | tr -d '\r' | grep -i '^set-cookie:' | \
-        sed 's/.*srv_session=\([^;]*\).*/\1/')
-check "api user create sets cookie" "yes" \
-        "$([ -n "$API_COOKIE" ] && echo yes || echo no)"
-
-line=$(curl -s -i -m 10 -X POST -H "Host: $HOST_NAME" \
-        -d "{\"login\": \"$API_USER\", \"password\": \"api_pw\"}" \
-        "$BASE_URL/api/user/login" | head -1 | tr -d '\r')
-check "api user login" "HTTP/1.1 200 OK" "$line"
-
-check "api user login with wrong password" 403 "$(curl -s -o /dev/null \
-        -w '%{http_code}' -m 10 -X POST -H "Host: $HOST_NAME" \
-        -d "{\"login\": \"$API_USER\", \"password\": \"WRONG\"}" \
-        "$BASE_URL/api/user/login")"
-check "api user create with broken json" 400 "$(curl -s -o /dev/null \
-        -w '%{http_code}' -m 10 -X POST -H "Host: $HOST_NAME" \
-        -d 'not json' "$BASE_URL/api/user/create")"
 check "api unknown endpoint" 501 "$(req -X POST --data-binary '' \
         "$BASE_URL/api/user/unknown")"
 
-# The /api/control plug is covered by test_api_control.sh
-
-# ------------------------------------------------------------------
-# POST /api/user/logout: invalidation of current session cookie
-# in database and in cache
-
-LOGOUT_USER=$(unique_login)
-new_user_cookie "$LOGOUT_USER" "api_pw" >/dev/null
-LC1=$(login_user_cookie "$LOGOUT_USER" "api_pw")
-LC2=$(login_user_cookie "$LOGOUT_USER" "api_pw")
-if [ -z "$LC1" ] || [ -z "$LC2" ]; then
-    echo "FAIL: could not login user for logout checks"
-    exit 1
-fi
-LC1H="Cookie: srv_session=$LC1"
-LC2H="Cookie: srv_session=$LC2"
-
-check "logout status" 200 "$(req -X POST --data-binary '' \
-        -H "$LC1H" "$BASE_URL/api/user/logout")"
-
-resp=$(curl -s -i -m 10 -X POST -H "Host: $HOST_NAME" -H "$LC1H" \
-        --data-binary '' "$BASE_URL/api/user/logout")
-case "$resp" in
-    *"ax-Age=0"*) clear_cookie="yes" ;;
-    *)            clear_cookie="no" ;;
-esac
-check "logout clears cookie on client" "yes" "$clear_cookie"
-body=$(echo "$resp" | tail -1)
-case "$body" in
-    *"logged out"*) logout_body="yes" ;;
-    *)              logout_body="no" ;;
-esac
-check "logout reports status in json body" "yes" "$logout_body"
-
-# The storage request immediately after logout is sent on the
-# same connection, so it is served by the same worker: it must
-# be unauthorized, because logout removed the cookie from
-# database and from cache of this worker. Curl writes out once
-# per transfer, so two statuses concatenate
-out=$(curl -s -o /dev/null -o /dev/null -w '%{http_code}' -m 10 \
-        -X POST --data-binary '' -H "Host: $HOST_NAME" -H "$LC1H" \
-        "$BASE_URL/api/user/logout" \
-        "$BASE_URL/storage/$LOGOUT_USER/probe.txt")
-check "storage request after logout on same connection" \
-        "200303" "$out"
-
-# Other sessions of the same user are not affected by logout
-check "second session of same user survives" 200 "$(printf 'x' | \
-        req -X POST --data-binary @- -H "$LC2H" \
-        "$BASE_URL/storage/$LOGOUT_USER/survives.txt")"
-
-check "logout without session cookie" 403 "$(req -X POST \
-        --data-binary '' "$BASE_URL/api/user/logout")"
-
-rm -f "$BASE_DIR/storage/$LOGOUT_USER/survives.txt" \
-      "$BASE_DIR/storage/$LOGOUT_USER/probe.txt"
+# The /api/user/ operations are covered by test_api_user.sh,
+# the /api/control plug by test_api_control.sh
 
 # ------------------------------------------------------------------
 # POST requests storing files

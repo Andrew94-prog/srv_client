@@ -16,6 +16,9 @@ post_request:
 dir_listing:
 	./run_tests.sh test_dir_listing.sh
 
+api_user:
+	./run_tests.sh test_api_user.sh
+
 api_control:
 	./run_tests.sh test_api_control.sh
 
@@ -25,4 +28,4 @@ storage_restrict:
 large_bodies:
 	./run_tests.sh test_large_bodies.sh
 
-.PHONY: test file_methods post_request dir_listing api_control storage_restrict large_bodies
+.PHONY: test file_methods post_request dir_listing api_user api_control storage_restrict large_bodies

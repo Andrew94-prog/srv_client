@@ -100,11 +100,14 @@ extern "C" int open_srv_db(void)
         /* Tables for users and their cookies. Login is primary
          * key of user record for fast access, cookie is primary
          * key of cookie record for fast search of login, index
-         * on login allows to find all cookies of one user */
+         * on login allows to find all cookies of one user.
+         * Valid is false until all operations of user creation
+         * on server succeeded, invalid users can not login */
         stmt->execute("CREATE TABLE IF NOT EXISTS " USERS_TABLE " ("
                 "login VARCHAR(64) NOT NULL PRIMARY KEY,"
                 "salt CHAR(32) NOT NULL,"
                 "password_hash CHAR(64) NOT NULL,"
+                "valid BOOLEAN NOT NULL DEFAULT FALSE,"
                 "created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP"
                 ") ENGINE=InnoDB");
         stmt->execute("CREATE TABLE IF NOT EXISTS " COOKIES_TABLE " ("
@@ -113,6 +116,17 @@ extern "C" int open_srv_db(void)
                 "created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,"
                 "KEY (login)"
                 ") ENGINE=InnoDB");
+
+        /* Migration for databases created before the 'valid'
+         * field: adding of an already existing column is
+         * not an error */
+        try {
+            stmt->execute("ALTER TABLE " USERS_TABLE
+                    " ADD COLUMN valid BOOLEAN NOT NULL DEFAULT FALSE");
+        } catch (const sql::SQLException &e) {
+            if (e.getErrorCode() != 1060) /* ER_DUP_FIELDNAME */
+                throw;
+        }
     } catch (const sql::SQLException &e) {
         LOG(LOG_ERROR, "connection with database failed: %s "
                 "(error %d, state %s)\n", e.what(), e.getErrorCode(),
@@ -141,7 +155,8 @@ int srv_db_create_user(const std::string &login,
 
         std::unique_ptr<sql::PreparedStatement> stmt(db_conn->
                 prepareStatement("INSERT INTO " USERS_TABLE
-                " (login, salt, password_hash) VALUES (?, ?, ?)"));
+                " (login, salt, password_hash, valid)"
+                " VALUES (?, ?, ?, FALSE)"));
         stmt->setString(1, login);
         stmt->setString(2, salt);
         stmt->setString(3, hash);
@@ -164,6 +179,28 @@ int srv_db_create_user(const std::string &login,
     return 0;
 }
 
+int srv_db_validate_user(const std::string &login)
+{
+    if (!login_valid(login))
+        return -EINVAL;
+
+    try {
+        std::unique_ptr<sql::PreparedStatement> stmt(db_conn->
+                prepareStatement("UPDATE " USERS_TABLE
+                " SET valid = TRUE WHERE login = ?"));
+        stmt->setString(1, login);
+
+        if (!stmt->executeUpdate())
+            return -ENOENT;
+
+        return 0;
+    } catch (const sql::SQLException &e) {
+        LOG(LOG_ERROR, "validation of user %s failed: %s (error %d)\n",
+                login.c_str(), e.what(), e.getErrorCode());
+        return -EIO;
+    }
+}
+
 int srv_db_check_user_password(const std::string &login,
                                const std::string &password)
 {
@@ -172,8 +209,8 @@ int srv_db_check_user_password(const std::string &login,
 
     try {
         std::unique_ptr<sql::PreparedStatement> stmt(db_conn->
-                prepareStatement("SELECT salt, password_hash FROM "
-                USERS_TABLE " WHERE login = ?"));
+                prepareStatement("SELECT salt, password_hash, valid"
+                " FROM " USERS_TABLE " WHERE login = ?"));
         stmt->setString(1, login);
 
         std::unique_ptr<sql::ResultSet> res(stmt->executeQuery());
@@ -182,8 +219,12 @@ int srv_db_check_user_password(const std::string &login,
 
         std::string salt = res->getString(1);
         std::string hash = res->getString(2);
+        bool valid = res->getBoolean(3);
 
-        return password_hash(salt, password) == hash ? 0 : -EACCES;
+        if (password_hash(salt, password) != hash || !valid)
+            return -EACCES;
+
+        return 0;
     } catch (const sql::SQLException &e) {
         LOG(LOG_ERROR, "check of user %s failed: %s (error %d)\n",
                 login.c_str(), e.what(), e.getErrorCode());
@@ -221,9 +262,14 @@ std::string srv_db_login_by_cookie(const std::string &cookie)
         return "";
 
     try {
+        /* Login is returned only for valid user: invalid user
+         * can not authorize by cookie */
         std::unique_ptr<sql::PreparedStatement> stmt(db_conn->
-                prepareStatement("SELECT login FROM " COOKIES_TABLE
-                " WHERE cookie = ?"));
+                prepareStatement("SELECT " COOKIES_TABLE ".login"
+                " FROM " COOKIES_TABLE " INNER JOIN " USERS_TABLE
+                " ON " COOKIES_TABLE ".login = " USERS_TABLE ".login"
+                " WHERE " COOKIES_TABLE ".cookie = ? AND "
+                USERS_TABLE ".valid = TRUE"));
         stmt->setString(1, cookie);
 
         std::unique_ptr<sql::ResultSet> res(stmt->executeQuery());

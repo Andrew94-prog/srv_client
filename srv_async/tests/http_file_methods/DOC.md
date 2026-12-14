@@ -9,9 +9,9 @@ Running:
 
 - `make` / `make test` — all suites (via `run_tests.sh`, which starts
   its own server instance on port 18080)
-- `make file_methods`, `make post_request`, `make dir_listing`,
-  `make api_control`, `make storage_restrict`, `make large_bodies` —
-  one suite
+- `make file_methods`, `make post_request`, `make api_user`,
+  `make dir_listing`, `make api_control`, `make storage_restrict`,
+  `make large_bodies` — one suite
 - `./test_*.sh` — a single suite by hand against the development
   server on `http://127.0.0.1:8080` (base dir defaults to `../../public`)
 
@@ -48,16 +48,10 @@ Files:
   authorized ones yield 501; 403 for a foreign `Host` with reason
   phrase — also regression tests for the `HTTP_STATUS_TEXT`
   out-of-bounds fix) and two requests on one keep-alive connection
-- `test_post_request.sh` — tests of POST requests only: /api/user/
-  handling (user creation 201 with Set-Cookie, login 200, wrong
-  password 403, broken json 400, unknown endpoint 501; the /api/control
-  plug is covered by test_api_control.sh), logout of the
-  current session via /api/user/logout (200 with a "Set-Cookie" header
-  that clears the cookie on the client with Max-Age=0 and a json body;
-  the request with the logged out cookie on the same connection is
-  unauthorized, proving the invalidation in database and in the cache of
-  the worker; other sessions of the same user survive; logout without a
-  session cookie yields 403), storing of
+- `test_post_request.sh` — tests of POST requests only: unknown
+  /api/user/ path yields 501 (the /api/user/ operations are covered by
+  test_api_user.sh, the /api/control plug by test_api_control.sh),
+  storing of
   files (created/replaced reporting with content verification on disk;
   unauthorized 303, other users' storage and paths outside /storage
   403) and creation of directories for targets ending with '/' — the
@@ -82,6 +76,22 @@ Files:
   are redirected (303), the storage of another user yields 403,
   directories outside /storage/ are not listed (404) and HEAD requests
   do not list (404)
+- `test_api_user.sh` — tests of the /api/user/ requests: creation of
+  a new user (201 "Created" with Set-Cookie, the personal
+  /storage/<login>/ directory appears on disk and the new user can
+  login immediately, which proves that the user record was marked
+  valid after all operations of the creation succeeded; taken login
+  yields 409, invalid login, empty password and broken json yield 400),
+  login as an existing user (correct password yields 200 with a new
+  Set-Cookie; wrong password, unknown user and broken json body all
+  yield 403 without details; every login generates a new cookie and
+  all previous cookies keep authorizing requests to the personal
+  storage) and logout of the current session (200 with a "Set-Cookie"
+  header clearing the cookie on the client via Max-Age=0 and a json
+  body; the request with the logged out cookie sent on the same
+  connection is unauthorized, proving the invalidation in the database
+  and in the cookie cache of the worker; other sessions of the same
+  user survive; logout without a session cookie yields 403)
 - `test_api_control.sh` — tests of the /api/control plug in POST
   requests: the plug replies 501 "Not Implemented" with a body naming
   the /api/control requests and is available for unauthorized requests

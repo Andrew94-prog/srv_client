@@ -871,8 +871,13 @@ success `srv_db_create_cookie()` generates the session cookie and its
 translation for the known login is added to `cookie_login_cache` (no
 database request needed for it), then the personal directory
 "/storage/<login>/" is created with `create_dir()` (libfs) — failure yields
-500. The response is 201 "Created" with a "Set-Cookie" header (the new
-user is immediately authorized) and a json body
+500 — and, after all operations of creating the new user succeeded,
+`srv_db_validate_user()` (libdb) marks the user record valid: until this
+moment the user can not login and the cookie does not authorize (failure
+of the validation yields 500). The response is 201 "Created" with a
+"Set-Cookie" header (the new user is immediately authorized — the client
+uses the cookie only after the response, by which time the user is
+already valid) and a json body
 `{"status": "created", "login": ...}` installed with `SetBodyRaw()`.
 
 Return value: ready response (201, 400, 409 or 500).
